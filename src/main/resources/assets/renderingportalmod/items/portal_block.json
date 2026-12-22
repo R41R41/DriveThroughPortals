@@ -1,0 +1,6 @@
+{
+	"model": {
+		"type": "minecraft:model",
+		"model": "renderingportalmod:item/portal_block"
+	}
+}

@@ -1,0 +1,15 @@
+.gradle/
+build/
+out/
+bin/
+run/
+*.log
+*.class
+.idea/
+.vscode/
+*.iml
+*.code-workspace
+
+reference/
+
+_確かめ/

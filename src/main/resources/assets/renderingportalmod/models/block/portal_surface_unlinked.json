@@ -1,0 +1,41 @@
+{
+	"ambientocclusion": false,
+	"textures": {
+		"particle": "minecraft:block/amethyst_block",
+		"edge": "minecraft:block/amethyst_block"
+	},
+	"elements": [
+		{
+			"from": [0, 0, 7.85],
+			"to": [16, 1, 8.15],
+			"faces": {
+				"north": { "texture": "#edge" },
+				"south": { "texture": "#edge" }
+			}
+		},
+		{
+			"from": [0, 15, 7.85],
+			"to": [16, 16, 8.15],
+			"faces": {
+				"north": { "texture": "#edge" },
+				"south": { "texture": "#edge" }
+			}
+		},
+		{
+			"from": [0, 1, 7.85],
+			"to": [1, 15, 8.15],
+			"faces": {
+				"north": { "texture": "#edge" },
+				"south": { "texture": "#edge" }
+			}
+		},
+		{
+			"from": [15, 1, 7.85],
+			"to": [16, 15, 8.15],
+			"faces": {
+				"north": { "texture": "#edge" },
+				"south": { "texture": "#edge" }
+			}
+		}
+	]
+}

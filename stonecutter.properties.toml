@@ -1,0 +1,21 @@
+mod.id = "renderingportalmod"
+mod.name = "Drive-Through Portals"
+mod.group = "com.renderingportal"
+mod.version = "0.10.0"
+
+loomx.loom_version = "1.20.2"
+
+["1.21.11"]
+mod.mc_compat = "1.21.11"
+deps.fabric_loader = "0.20.1"
+deps.fabric_api = "0.141.7+1.21.11"
+# JSON fragment spliced into the client mixin list of renderingportalmod.mixin.json
+mod.client_mixins = '"client.EntityLevelInvoker", "client.PlayerHandAccess", "client.LivingHandAccess", "client.ArrivalLightMixin", "client.view121.CameraAccess121", "client.view121.CloudRendererAccess121", "client.view121.MinecraftTargetMixin121", "client.view121.GameRendererLightMixin121", "client.view121.ClientLevelExtraMixin121", "client.view121.ClientLevelDirtyMixin121", "client.view121.ClientChunkCacheMixin121", "client.view121.CameraFreshMixin121", "client.view121.LevelRendererViewMixin121", "client.view121.OptionsViewDistanceMixin121"'
+mod.client_entrypoint = "com.renderingportal.client.view.v121.PortalViewClient121"
+
+["26.4.1"]
+mod.mc_compat = "~26.4"
+deps.fabric_loader = "0.20.1"
+deps.fabric_api = "0.170.0+26.4.1"
+mod.client_mixins = '"client.EntityLevelInvoker", "client.PlayerHandAccess", "client.LivingHandAccess", "client.ArrivalLightMixin", "client.view26.CameraAccess", "client.view26.ChunkStorageMixin26", "client.view26.SectionOcclusionGraphAccess", "client.view26.FirstPersonHandsAccess", "client.view26.LevelExtractorAccess", "client.view26.CloudRendererAccess", "client.view26.GameRendererAccess", "client.view26.GameRendererViewMixin", "client.view26.ClientLevelExtraMixin26", "client.view26.CameraFreshMixin26", "client.view26.LevelRendererViewMixin", "client.view26.OptionsViewDistanceMixin", "client.view26.ClientLevelDirtyMixin", "client.view26.ClientChunkCacheMixin"'
+mod.client_entrypoint = "com.renderingportal.client.view.v26.PortalViewClient26"

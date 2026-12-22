@@ -1,0 +1,17 @@
+{
+	"variants": {
+		"facing=north,linked=false": { "model": "renderingportalmod:block/portal_surface_unlinked" },
+		"facing=south,linked=false": { "model": "renderingportalmod:block/portal_surface_unlinked", "y": 180 },
+		"facing=west,linked=false":  { "model": "renderingportalmod:block/portal_surface_unlinked", "y": 270 },
+		"facing=east,linked=false":  { "model": "renderingportalmod:block/portal_surface_unlinked", "y": 90 },
+		"facing=up,linked=false":    { "model": "renderingportalmod:block/portal_surface_unlinked", "x": 90 },
+		"facing=down,linked=false":  { "model": "renderingportalmod:block/portal_surface_unlinked", "x": 90 },
+
+		"facing=north,linked=true": { "model": "renderingportalmod:block/portal_surface_linked" },
+		"facing=south,linked=true": { "model": "renderingportalmod:block/portal_surface_linked", "y": 180 },
+		"facing=west,linked=true":  { "model": "renderingportalmod:block/portal_surface_linked", "y": 270 },
+		"facing=east,linked=true":  { "model": "renderingportalmod:block/portal_surface_linked", "y": 90 },
+		"facing=up,linked=true":    { "model": "renderingportalmod:block/portal_surface_linked" },
+		"facing=down,linked=true":  { "model": "renderingportalmod:block/portal_surface_linked" }
+	}
+}

@@ -1,0 +1,15 @@
+{
+	"type": "minecraft:crafting_shaped",
+	"key": {
+		"C": "minecraft:copper_ingot",
+		"E": "minecraft:ender_pearl"
+	},
+	"pattern": [
+		"C",
+		"E",
+		"C"
+	],
+	"result": {
+		"id": "renderingportalmod:portal_linker"
+	}
+}

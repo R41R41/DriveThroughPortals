@@ -1,0 +1,14 @@
+{
+	"block.renderingportalmod.portal_block": "通り抜けポータル",
+	"item.renderingportalmod.portal_linker": "ポータルリンカー",
+	"itemGroup.renderingportalmod": "Drive-Through Portals",
+	"key.renderingportalmod.toggle_portal_debug": "ポータルデバッグ切替",
+	"key.categories.renderingportalmod": "Drive-Through Portals",
+	"renderingportalmod.size.resized": "ポータルを %s × %s にしました。次に置く物も同じ大きさになります。",
+	"renderingportalmod.size.next": "次に置くポータルは %s × %s になります。",
+	"renderingportalmod.linker.not_portal": "それはポータルではありません。",
+	"renderingportalmod.linker.unlinked": "ポータルのつながりを外しました。",
+	"renderingportalmod.linker.selected": "1 つ目のポータルを選びました。次に、つなぐ相手を右クリックしてください。",
+	"renderingportalmod.linker.first_gone": "1 つ目のポータルが読み込まれていません。もう一度選んでください。",
+	"renderingportalmod.linker.linked": "2 つのポータルをつなぎました。"
+}

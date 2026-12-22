@@ -1,0 +1,14 @@
+{
+	"block.renderingportalmod.portal_block": "Drive-Through Portal",
+	"item.renderingportalmod.portal_linker": "Portal Linker",
+	"itemGroup.renderingportalmod": "Drive-Through Portals",
+	"key.renderingportalmod.toggle_portal_debug": "Toggle Portal Debug",
+	"key.categories.renderingportalmod": "Drive-Through Portals",
+	"renderingportalmod.size.resized": "Portal resized to %s x %s. New portals will get this size too.",
+	"renderingportalmod.size.next": "The next portals you place will be %s x %s.",
+	"renderingportalmod.linker.not_portal": "That is not a portal.",
+	"renderingportalmod.linker.unlinked": "The portal is no longer linked.",
+	"renderingportalmod.linker.selected": "First portal chosen. Now right-click the other one.",
+	"renderingportalmod.linker.first_gone": "The first portal is no longer loaded. Choose it again.",
+	"renderingportalmod.linker.linked": "The two portals are linked."
+}

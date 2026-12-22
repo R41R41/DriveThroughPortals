@@ -1,0 +1,17 @@
+{
+	"ambientocclusion": false,
+	"textures": {
+		"plate": "minecraft:block/purple_stained_glass",
+		"particle": "minecraft:block/purple_stained_glass"
+	},
+	"elements": [
+		{
+			"from": [0, 7.9, 0],
+			"to": [16, 8.1, 16],
+			"faces": {
+				"up": { "texture": "#plate" },
+				"down": { "texture": "#plate" }
+			}
+		}
+	]
+}

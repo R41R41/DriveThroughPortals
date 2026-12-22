@@ -1,0 +1,63 @@
+{
+	"ambientocclusion": false,
+	"textures": {
+		"particle": "minecraft:block/amethyst_block",
+		"edge": "minecraft:block/amethyst_block",
+		"core": "minecraft:block/purple_concrete",
+		"marker": "minecraft:block/white_concrete"
+	},
+	"elements": [
+		{
+			"from": [0, 0, 7.6],
+			"to": [1, 16, 8.4],
+			"faces": {
+				"north": { "texture": "#edge" },
+				"south": { "texture": "#edge" },
+				"west": { "texture": "#edge" }
+			}
+		},
+		{
+			"from": [15, 0, 7.6],
+			"to": [16, 16, 8.4],
+			"faces": {
+				"north": { "texture": "#edge" },
+				"south": { "texture": "#edge" },
+				"east": { "texture": "#edge" }
+			}
+		},
+		{
+			"from": [1, 0, 7.6],
+			"to": [15, 1, 8.4],
+			"faces": {
+				"north": { "texture": "#edge" },
+				"south": { "texture": "#edge" },
+				"down": { "texture": "#edge" }
+			}
+		},
+		{
+			"from": [1, 15, 7.6],
+			"to": [15, 16, 8.4],
+			"faces": {
+				"north": { "texture": "#edge" },
+				"south": { "texture": "#edge" },
+				"up": { "texture": "#edge" }
+			}
+		},
+		{
+			"from": [6, 6, 7.7],
+			"to": [10, 10, 8.3],
+			"faces": {
+				"north": { "texture": "#core" },
+				"south": { "texture": "#core" }
+			}
+		},
+		{
+			"from": [10, 7, 7.7],
+			"to": [13, 9, 8.3],
+			"faces": {
+				"north": { "texture": "#marker" },
+				"south": { "texture": "#marker" }
+			}
+		}
+	]
+}

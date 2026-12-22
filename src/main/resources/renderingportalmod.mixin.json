@@ -1,0 +1,14 @@
+{
+	"required": true,
+	"package": "com.renderingportal.mixin",
+	"compatibilityLevel": "${mixinJava}",
+	"mixins": [
+		"ServerGamePacketListenerAccessor"
+	],
+	"client": [
+		${clientMixins}
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

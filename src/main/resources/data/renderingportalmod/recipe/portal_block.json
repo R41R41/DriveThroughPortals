@@ -1,0 +1,17 @@
+{
+	"type": "minecraft:crafting_shaped",
+	"key": {
+		"O": "minecraft:obsidian",
+		"G": "minecraft:glass",
+		"E": "minecraft:ender_pearl"
+	},
+	"pattern": [
+		"OGO",
+		"GEG",
+		"OGO"
+	],
+	"result": {
+		"id": "renderingportalmod:portal_block",
+		"count": 2
+	}
+}
