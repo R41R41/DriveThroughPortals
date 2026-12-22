@@ -60,6 +60,8 @@ public final class PortalWarp {
 	}
 
 	/**
+	 * Turns the movement and finds the place at the exit where the body fits (see {@link PortalPlacement}).
+	 *
 	 * @param refTo    where the entity's bounding box center is after the movement
 	 * @return the plan, or empty when the crossing has no exit
 	 */
@@ -69,10 +71,13 @@ public final class PortalWarp {
 			return Optional.empty();
 		}
 		PortalTransformation t = PortalTransformation.between(crossing.portal(), exit.get());
-		Vec3 offset = root.getBoundingBox().getCenter().subtract(root.position());
-		Vec3 newPos = t.point(refTo).subtract(offset);
+		net.minecraft.world.phys.AABB box = root.getBoundingBox();
+		Vec3 offset = box.getCenter().subtract(root.position());
+		Vec3 center = PortalPlacement.center(crossing.portal(), exit.get(), t, refTo, new Vec3(box.getXsize(), box.getYsize(), box.getZsize()));
+		Vec3 newPos = center.subtract(offset);
+		Vec3 velocityAfter = PortalPlacement.velocity(exit.get(), center, t.vector(velocityBefore));
 		PortalTransformation.Look look = t.look(root.getYRot(), root.getXRot());
-		return Optional.of(new Plan(crossing, crossing.portal(), exit.get(), t, newPos, velocityBefore, t.vector(velocityBefore), look));
+		return Optional.of(new Plan(crossing, crossing.portal(), exit.get(), t, newPos, velocityBefore, velocityAfter, look));
 	}
 
 	public static boolean isCoolingDown(Entity entity, UUID portalId, long now) {

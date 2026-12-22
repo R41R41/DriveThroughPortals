@@ -1,7 +1,7 @@
 mod.id = "renderingportalmod"
 mod.name = "Drive-Through Portals"
 mod.group = "com.renderingportal"
-mod.version = "0.10.0"
+mod.version = "0.10.1"
 
 loomx.loom_version = "1.20.2"
 

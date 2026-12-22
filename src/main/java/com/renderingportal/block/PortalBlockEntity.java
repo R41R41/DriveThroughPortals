@@ -182,6 +182,9 @@ public final class PortalBlockEntity extends BlockEntity {
 	public void setRemoved() {
 		if (level != null) {
 			PortalRegistry.remove(level, this);
+			if (!level.isClientSide()) {
+				com.renderingportal.portal.PortalRemovals.note(this);
+			}
 		}
 		super.setRemoved();
 	}

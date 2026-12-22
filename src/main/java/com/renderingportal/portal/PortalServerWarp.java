@@ -74,6 +74,7 @@ public final class PortalServerWarp {
 	/** Every tick: finds server-driven entities that went through a portal during the tick. */
 	private static void tickLevel(ServerLevel level) {
 		PortalTrace.tickLevel(level);
+		PortalRemovals.process();
 		if (PortalRegistry.isEmpty(level)) {
 			LAST_SEEN.remove(level);
 			return;
@@ -171,6 +172,11 @@ public final class PortalServerWarp {
 	 * @param report what the client did, when it moved the entity itself (compared in the log)
 	 */
 	private static boolean execute(ServerLevel level, Entity root, PortalCrossing crossing, Vec3 refTo, Vec3 velocityBefore, @Nullable ClientResult report) {
+		PortalBlockEntity entrance = PortalRegistry.find(level, crossing.portal().id());
+		if (entrance != null && PortalLinks.dropIfExitGone(level, entrance)) {
+			RenderingPortalMod.LOGGER.info("[portal-warp] side=server the exit of portal {} is gone: link removed", entrance.getPortalId());
+			return false;
+		}
 		Optional<PortalWarp.Plan> planOpt = PortalWarp.plan(root, crossing, refTo, velocityBefore);
 		if (planOpt.isEmpty()) {
 			return false;
@@ -180,6 +186,7 @@ public final class PortalServerWarp {
 			return false;
 		}
 		Vec3 oldPos = root.position();
+		double fallen = root.fallDistance;
 		Entity moved = root;
 		if (plan.exit().dimension().equals(level.dimension())) {
 			moveSameLevel(level, root, plan);
@@ -190,6 +197,7 @@ public final class PortalServerWarp {
 				return false;
 			}
 		}
+		moved.fallDistance = (float) PortalPlacement.fallDistance(fallen, plan.velocityBefore().y, plan.velocityAfter().y);
 		PortalWarp.startCooldown(moved, plan.exit().id(), level.getGameTime());
 		if (moved.level() instanceof ServerLevel arrived) {
 			LAST_SEEN.computeIfAbsent(arrived, l -> new HashMap<>()).put(moved.getUUID(), moved.position());

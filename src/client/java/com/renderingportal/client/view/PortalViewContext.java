@@ -43,6 +43,8 @@ public final class PortalViewContext {
 	/** Where the player was in the last frame of the old world, and one tick before (Minecraft takes it off its vehicle, and moves it, before the new one exists). */
 	private static net.minecraft.world.phys.Vec3 pendingPos;
 	private static net.minecraft.world.phys.Vec3 pendingOldPos;
+	private static com.renderingportal.api.PortalPlane pendingEntrance;
+	private static com.renderingportal.api.PortalPlane pendingExit;
 
 	private static void notePlayer() {
 		if (pendingPlayer != null) {
@@ -72,10 +74,12 @@ public final class PortalViewContext {
 	 * @param approachSide +1 or -1: the side of the entrance plane the entity came from
 	 * @param transformation from the entrance to the exit
 	 */
-	public static void markPendingCrossing(java.util.UUID entranceId, int approachSide,
+	public static void markPendingCrossing(com.renderingportal.api.PortalInfo entrance, com.renderingportal.api.PortalPlane exit, int approachSide,
 			net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> destination,
 			com.renderingportal.api.PortalTransformation transformation) {
-		pendingPortal = entranceId;
+		pendingPortal = entrance.id();
+		pendingEntrance = entrance;
+		pendingExit = exit;
 		pendingTransformation = transformation;
 		pendingPlayer = Minecraft.getInstance().player;
 		notePlayer();
@@ -100,9 +104,17 @@ public final class PortalViewContext {
 			return;
 		}
 		var look = pendingTransformation.look(old.getYRot(), old.getXRot());
-		player.snapTo(pendingTransformation.point(pendingPos), look.yaw(), look.pitch());
+		net.minecraft.world.phys.Vec3 at = pendingTransformation.point(pendingPos);
+		if (!PortalGhosts.heldVehicle()) {
+			// on foot: where the server puts them, see PortalPlacement
+			var box = old.getBoundingBox();
+			net.minecraft.world.phys.Vec3 offset = box.getCenter().subtract(old.position());
+			at = com.renderingportal.portal.PortalPlacement.center(pendingEntrance, pendingExit, pendingTransformation, pendingPos.add(offset),
+					new net.minecraft.world.phys.Vec3(box.getXsize(), box.getYsize(), box.getZsize())).subtract(offset);
+		}
+		player.snapTo(at, look.yaw(), look.pitch());
 		player.setYHeadRot(look.yaw());
-		net.minecraft.world.phys.Vec3 before = pendingTransformation.point(pendingOldPos);
+		net.minecraft.world.phys.Vec3 before = at.add(pendingTransformation.vector(pendingOldPos.subtract(pendingPos)));
 		player.xo = player.xOld = before.x;
 		player.yo = player.yOld = before.y;
 		player.zo = player.zOld = before.z;

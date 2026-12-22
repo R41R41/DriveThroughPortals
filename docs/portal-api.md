@@ -33,14 +33,23 @@ This describes the portal data model and the crossing logic (rewritten 2026-12-2
 - The side that decides an entity's movement checks the crossing: the client for the local player and for the vehicle
   the player steers, the server for everything else (also for players whose client lacks the mod).
 - Every tick: segment from the bounding-box center at the end of the previous tick to the center now, against all linked
-  plates loaded in the level. Works from both sides of a plate and at any speed. Segments longer than 64 blocks are
-  treated as teleports and ignored.
+  plates loaded in the level. Works from both sides of a plate and at any speed. A position that the server sets
+  (`/tp`, ender pearl, correction) is not a movement: the next segment starts there. Segments longer than 64 blocks are
+  ignored.
+- Where the body comes out (`PortalPlacement`): the turned center, moved to where the upright box fits the exit plate, so
+  nobody comes out with their feet in the ground. Out of a wall: inside the plate (what stuck out of an entrance in a wall may
+  stick out of the exit as well, so two plates of the same size in walls change nothing). Out of a floor or a ceiling: the
+  whole body in front of the plate, and out of a floor at least 0.5 blocks per tick upward, enough to step off the plate.
+  It uses only the shapes of the plates and of the box, so the client and the server agree.
+- Fall distance: what counts afterwards is the height that gives the downward speed that is left (none out of a wall).
 - Client: moves the entity (and riders) on the spot, keeps the transformed velocity, sends `WarpRequestPayload`. Server:
   checks the report (plate really crossed, entity near the claimed place, not on cooldown), makes the same move, tells
   the movement checker of the vehicle's player where it is now (`ServerGamePacketListenerAccessor`), and the normal
   entity tracking shows it to others. Differences between the client's and the server's result are logged.
 - Other dimension: the server moves the whole stack with `Entity.teleport(TeleportTransition)` (riders are taken off,
   moved and put back on) and keeps velocity and view direction.
+- An anchor block that is gone for any reason (broken, exploded, `/fill`, `/setblock`) unlinks its partner and removes its
+  surface blocks (`PortalRemovals`). A link whose exit is missing is dropped when somebody goes through.
 - Cooldown: per entity, per exit portal, `PortalWarp.COOLDOWN_TICKS` (5) game ticks.
 - Transformation: `PortalTransformation` (`(x,y,z) -> (-x,y,-z)` in plate frames, a proper rotation).
 

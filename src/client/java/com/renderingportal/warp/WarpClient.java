@@ -30,6 +30,8 @@ public final class WarpClient {
 	}
 
 	private static Last last;
+	/** The vehicle the player steers, while it glides to where the server teleported it. */
+	private static int glidingId = -1;
 
 	private WarpClient() {
 	}
@@ -62,12 +64,32 @@ public final class WarpClient {
 		}
 		Vec3 center = root.getBoundingBox().getCenter();
 		Last l = last;
+		if (glidingId == root.getId() && root.isInterpolating()) {
+			l = null;
+		} else {
+			glidingId = -1;
+		}
 		if (l != null && l.entityId() == root.getId() && l.level() == level) {
 			if (cross(root, l.center(), center)) {
 				center = root.getBoundingBox().getCenter();
 			}
 		}
 		last = new Last(root.getId(), level, center);
+	}
+
+	/**
+	 * The server has just set the position of {@code entity} (a teleport, or a correction). The way there is not a movement: a portal in
+	 * between was not gone through. The next step is counted from the new place.
+	 */
+	public static void afterServerPosition(Entity entity) {
+		Last l = last;
+		if (l == null || entity == null || entity.getId() != l.entityId() || entity.level() != l.level()) {
+			return;
+		}
+		if (entity.isInterpolating()) {
+			glidingId = entity.getId();
+		}
+		last = new Last(l.entityId(), l.level(), entity.getBoundingBox().getCenter());
 	}
 
 	/** True when the local client decides the movement of {@code root}. */
@@ -112,7 +134,7 @@ public final class WarpClient {
 		com.renderingportal.client.view.PortalViewContext.markArrival(plan.exit().id(), plan.exit(), plan.transformation().vector(to.subtract(from)));
 		if (!sameDimension) {
 			double approach = from.subtract(plan.entrance().center()).dot(plan.entrance().normal());
-			com.renderingportal.client.view.PortalViewContext.markPendingCrossing(plan.entrance().id(), approach >= 0.0 ? 1 : -1, plan.exit().dimension(), plan.transformation());
+			com.renderingportal.client.view.PortalViewContext.markPendingCrossing(plan.entrance(), plan.exit(), approach >= 0.0 ? 1 : -1, plan.exit().dimension(), plan.transformation());
 			// The other dimension is not loaded here: the server moves the entity and sends us the new world.
 			PortalWarp.startCooldown(root, plan.exit().id(), now + CROSS_DIMENSION_COOLDOWN - PortalWarp.COOLDOWN_TICKS);
 			PortalWarp.logCrossing("client", root, plan, oldPos, plan.newPosition());

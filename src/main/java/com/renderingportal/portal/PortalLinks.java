@@ -47,10 +47,26 @@ public final class PortalLinks {
 		PortalBlockEntity partner = portal.getLink().map(t -> resolve(level.getServer(), t)).orElse(null);
 		portal.clearLinkedPortal();
 		refreshState(portal);
-		if (partner != null && partner.getLink().map(t -> t.id().equals(portal.getPortalId())).orElse(false)) {
+		if (partner != null && leadsTo(partner, portal)) {
 			partner.clearLinkedPortal();
 			refreshState(partner);
 		}
+	}
+
+	/** Is the link of {@code from} this very portal (not a copy of it made with /clone, which has the same id)? */
+	private static boolean leadsTo(PortalBlockEntity from, PortalBlockEntity portal) {
+		return from.getLink().map(t -> t.id().equals(portal.getPortalId()) && t.pos().equals(portal.getBlockPos())
+				&& t.dimension().equals(portal.getDimension())).orElse(false);
+	}
+
+	/** Removes the link of a portal whose exit does not exist any more. Loads the exit's chunk. Returns true when it did. */
+	static boolean dropIfExitGone(ServerLevel level, PortalBlockEntity portal) {
+		if (portal.getLink().isEmpty() || resolve(level.getServer(), portal.getLink().get()) != null) {
+			return false;
+		}
+		portal.clearLinkedPortal();
+		refreshState(portal);
+		return true;
 	}
 
 	/** Tells the partner that this portal's shape changed (after a resize), so its cached copy stays right. */
@@ -84,7 +100,7 @@ public final class PortalLinks {
 			return;
 		}
 		PortalBlockEntity partner = resolve(level.getServer(), portal.getLink().get());
-		if (partner != null && partner.getLink().map(t -> t.id().equals(portal.getPortalId())).orElse(false)) {
+		if (partner != null && leadsTo(partner, portal)) {
 			partner.clearLinkedPortal();
 			refreshState(partner);
 		}
