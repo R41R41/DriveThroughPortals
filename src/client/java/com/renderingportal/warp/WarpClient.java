@@ -12,9 +12,11 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Client side of portal crossing. The client decides the movement of the local player and of the vehicle the
@@ -32,6 +34,23 @@ public final class WarpClient {
 	private static Last last;
 	/** The vehicle the player steers, while it glides to where the server teleported it. */
 	private static int glidingId = -1;
+
+	/** How long after a move to another dimension the speed of the vehicle is watched. */
+	private static final long CARRY_NANOS = 6_000_000_000L;
+	/** A vehicle that is made again farther away than this was put somewhere else. */
+	private static final double CARRY_DISTANCE = 8.0;
+
+	/**
+	 * What the steered vehicle goes on with in another dimension. The server makes it anew there (sometimes twice), and until the player
+	 * sits in it again the client's vehicle is nobody's: a boat then sets its own speed to zero.
+	 *
+	 * @param vehicle the vehicle that has this speed already, null right after the crossing
+	 */
+	private record Carry(ResourceKey<Level> dimension, @Nullable Entity vehicle, Vec3 position, Vec3 velocity, long nano) {
+	}
+
+	@Nullable
+	private static Carry carry;
 
 	private WarpClient() {
 	}
@@ -56,6 +75,7 @@ public final class WarpClient {
 			last = null;
 			return;
 		}
+		carryOn(player, root);
 		PortalTrace.tick("client", root);
 		if (Boolean.getBoolean("renderingportal.dev") && ++debugCounter % 40 == 0) {
 			var all = com.renderingportal.portal.PortalRegistry.all(level);
@@ -90,6 +110,31 @@ public final class WarpClient {
 			glidingId = entity.getId();
 		}
 		last = new Last(l.entityId(), l.level(), entity.getBoundingBox().getCenter());
+	}
+
+	/** Gives a vehicle that was made anew in another dimension the speed it went into the portal with. */
+	private static void carryOn(LocalPlayer player, Entity root) {
+		Carry c = carry;
+		if (c == null) {
+			return;
+		}
+		if (System.nanoTime() - c.nano() > CARRY_NANOS) {
+			carry = null;
+			return;
+		}
+		if (root == player || root.level().dimension() != c.dimension()) {
+			return; // not there yet, or not in the vehicle yet
+		}
+		if (root != c.vehicle()) {
+			if (root.position().distanceTo(c.position()) > CARRY_DISTANCE) {
+				carry = null;
+				return;
+			}
+			if (root.getDeltaMovement().length() < 0.5 * c.velocity().length()) {
+				root.setDeltaMovement(c.velocity());
+			}
+		}
+		carry = new Carry(c.dimension(), root, root.position(), root.getDeltaMovement(), c.nano());
 	}
 
 	/** True when the local client decides the movement of {@code root}. */
@@ -136,6 +181,7 @@ public final class WarpClient {
 			double approach = from.subtract(plan.entrance().center()).dot(plan.entrance().normal());
 			com.renderingportal.client.view.PortalViewContext.markPendingCrossing(plan.entrance(), plan.exit(), approach >= 0.0 ? 1 : -1, plan.exit().dimension(), plan.transformation());
 			// The other dimension is not loaded here: the server moves the entity and sends us the new world.
+			carry = root instanceof LocalPlayer ? null : new Carry(plan.exit().dimension(), null, plan.newPosition(), plan.velocityAfter(), System.nanoTime());
 			PortalWarp.startCooldown(root, plan.exit().id(), now + CROSS_DIMENSION_COOLDOWN - PortalWarp.COOLDOWN_TICKS);
 			PortalWarp.logCrossing("client", root, plan, oldPos, plan.newPosition());
 			send(new WarpRequestPayload(plan.entrance().id(), from, to, velocity, Vec3.ZERO, Vec3.ZERO, false));
