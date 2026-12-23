@@ -8,6 +8,7 @@
 	],
 	"client": [
 		"ClientPacketListenerAccessor",
+		"CrossingScreenMixin",
 		"RenderDirtyGuardMixin",
 		"RespawnPlaceMixin"
 	],

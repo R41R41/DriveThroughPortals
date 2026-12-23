@@ -37,6 +37,8 @@ public final class WarpClient {
 
 	/** How long after a move to another dimension the speed of the vehicle is watched. */
 	private static final long CARRY_NANOS = 6_000_000_000L;
+	/** A rider who is off the vehicle later than this after the crossing got off it. */
+	private static final long RESEAT_NANOS = 2_500_000_000L;
 	/** A vehicle that is made again farther away than this was put somewhere else. */
 	private static final double CARRY_DISTANCE = 8.0;
 
@@ -51,6 +53,20 @@ public final class WarpClient {
 
 	@Nullable
 	private static Carry carry;
+
+	/** How far ahead (ticks) the way of a vehicle that the server moves is followed: the client shows it a few ticks late. */
+	private static final double RIDDEN_AHEAD = 12.0;
+	private static final long RIDDEN_NANOS = 1_000_000_000L;
+
+	/** The vehicle the player rode without steering it (a minecart, the back seat of a boat) at the end of the last tick, and its step. */
+	private record Ridden(Entity vehicle, Level level, Vec3 center, Vec3 step, long nano) {
+	}
+
+	@Nullable
+	private static Ridden ridden;
+	private static final boolean RACELINE = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("raceline");
+	/** When the player last rode a vehicle into a portal to another dimension. */
+	private static long rodeAt = Long.MIN_VALUE;
 
 	private WarpClient() {
 	}
@@ -73,7 +89,13 @@ public final class WarpClient {
 		Entity root = player.getRootVehicle();
 		if (!isDriving(player, root)) {
 			last = null;
+			Vec3 at = root.getBoundingBox().getCenter();
+			Ridden r = ridden;
+			ridden = new Ridden(root, level, at, r != null && r.vehicle() == root ? at.subtract(r.center()) : Vec3.ZERO, System.nanoTime());
 			return;
+		}
+		if (root != player) {
+			ridden = null;
 		}
 		carryOn(player, root);
 		PortalTrace.tick("client", root);
@@ -112,6 +134,78 @@ public final class WarpClient {
 		last = new Last(l.entityId(), l.level(), entity.getBoundingBox().getCenter());
 	}
 
+	private static Entity motionOf;
+	private static Vec3 motionBefore;
+
+	/** The server is about to set the speed of an entity. */
+	public static void beforeServerMotion() {
+		LocalPlayer player = Minecraft.getInstance().player;
+		Entity root = player == null ? null : player.getRootVehicle();
+		motionOf = carry != null && root != player && carry.vehicle() == root ? root : null;
+		motionBefore = motionOf == null ? null : root.getDeltaMovement();
+	}
+
+	/**
+	 * ... and has set it. The server does not move a vehicle that a player steers, its own speed for it is zero. Right after a crossing it
+	 * sends that number (the vehicle is new to the client), and the vehicle would stop dead.
+	 */
+	public static void afterServerMotion() {
+		Entity root = motionOf;
+		motionOf = null;
+		if (root != null && root.getDeltaMovement().length() < 0.5 * motionBefore.length()) {
+			root.setDeltaMovement(motionBefore);
+		}
+	}
+
+	/**
+	 * The server is about to put the player into {@code dimension}. When the player steers, {@link #cross} knows about it already. A rider
+	 * who does not steer is moved by the server alone: find the portal the vehicle was heading for.
+	 */
+	public static void beforeNewLevel(ResourceKey<Level> dimension) {
+		Ridden r = ridden;
+		ridden = null;
+		LocalPlayer player = Minecraft.getInstance().player;
+		if (r == null || player == null || r.level() != player.level() || dimension.equals(r.level().dimension())
+				|| System.nanoTime() - r.nano() > RIDDEN_NANOS
+				|| com.renderingportal.client.view.PortalViewContext.isCrossingTo(dimension)) {
+			return;
+		}
+		Vec3 to = r.center().add(r.step().scale(RIDDEN_AHEAD));
+		Vec3 from = r.center().subtract(r.step().scale(2.0));
+		PortalCrossings.find(r.level(), from, to, false, portal -> portal.link().map(l -> !l.dimension().equals(dimension)).orElse(true))
+				.flatMap(crossing -> PortalWarp.plan(r.vehicle(), crossing, r.center(), r.step()))
+				.ifPresent(plan -> {
+					leaveFor(plan, from, to);
+					rodeAt = System.nanoTime();
+				});
+	}
+
+	/**
+	 * RaceLine keeps the vehicle the player steers moving while the chunks are still on their way. The server must take its positions
+	 * from the first tick on, or it falls behind and puts the vehicle back.
+	 */
+	public static boolean drivesOnWithoutChunks() {
+		return RACELINE && carry != null && rodeThroughPortal();
+	}
+
+	/** The player rode a vehicle through a portal into another dimension a moment ago. */
+	public static boolean rodeThroughPortal() {
+		return rodeAt != Long.MIN_VALUE && System.nanoTime() - rodeAt < CARRY_NANOS;
+	}
+
+	/** Tells the view that the player goes to another dimension: it bridges the time until the new world is there. */
+	private static void leaveFor(PortalWarp.Plan plan, Vec3 from, Vec3 to) {
+		com.renderingportal.client.view.PortalViewContext.markArrival(plan.exit().id(), plan.exit(), plan.transformation().vector(to.subtract(from)));
+		double approach = from.subtract(plan.entrance().center()).dot(plan.entrance().normal());
+		com.renderingportal.client.view.PortalViewContext.markPendingCrossing(plan.entrance(), plan.exit(), approach >= 0.0 ? 1 : -1, plan.exit().dimension(), plan.transformation());
+		// the bridge needs the entrance also when the new world comes before the next frame
+		for (com.renderingportal.portal.PortalData portal : com.renderingportal.client.PortalClientManager.getLoadedPortals()) {
+			if (portal.id().equals(plan.entrance().id()) && portal.dimension().equals(plan.entrance().dimension())) {
+				com.renderingportal.client.view.PortalViewContext.rememberPendingData(portal);
+			}
+		}
+	}
+
 	/** Gives a vehicle that was made anew in another dimension the speed it went into the portal with. */
 	private static void carryOn(LocalPlayer player, Entity root) {
 		Carry c = carry;
@@ -122,8 +216,15 @@ public final class WarpClient {
 			carry = null;
 			return;
 		}
-		if (root == player || root.level().dimension() != c.dimension()) {
-			return; // not there yet, or not in the vehicle yet
+		if (root.level().dimension() != c.dimension()) {
+			return; // not there yet
+		}
+		if (root == player) {
+			// not in the vehicle yet, or taken off it once more while it is made anew
+			if (c.vehicle() != null && System.nanoTime() - c.nano() < RESEAT_NANOS) {
+				carry = new Carry(c.dimension(), null, c.position(), c.velocity(), c.nano());
+			}
+			return;
 		}
 		if (root != c.vehicle()) {
 			if (root.position().distanceTo(c.position()) > CARRY_DISTANCE) {
@@ -176,10 +277,11 @@ public final class WarpClient {
 		}
 		Vec3 oldPos = root.position();
 		boolean sameDimension = plan.exit().dimension().equals(level.dimension());
-		com.renderingportal.client.view.PortalViewContext.markArrival(plan.exit().id(), plan.exit(), plan.transformation().vector(to.subtract(from)));
 		if (!sameDimension) {
-			double approach = from.subtract(plan.entrance().center()).dot(plan.entrance().normal());
-			com.renderingportal.client.view.PortalViewContext.markPendingCrossing(plan.entrance(), plan.exit(), approach >= 0.0 ? 1 : -1, plan.exit().dimension(), plan.transformation());
+			leaveFor(plan, from, to);
+			if (!(root instanceof LocalPlayer)) {
+				rodeAt = System.nanoTime();
+			}
 			// The other dimension is not loaded here: the server moves the entity and sends us the new world.
 			carry = root instanceof LocalPlayer ? null : new Carry(plan.exit().dimension(), null, plan.newPosition(), plan.velocityAfter(), System.nanoTime());
 			PortalWarp.startCooldown(root, plan.exit().id(), now + CROSS_DIMENSION_COOLDOWN - PortalWarp.COOLDOWN_TICKS);
@@ -188,6 +290,7 @@ public final class WarpClient {
 			return true;
 		}
 
+		com.renderingportal.client.view.PortalViewContext.markArrival(plan.exit().id(), plan.exit(), plan.transformation().vector(to.subtract(from)));
 		applyLocal(root, plan);
 		PortalWarp.startCooldown(root, plan.exit().id(), now);
 		PortalTrace.begin("client", root);

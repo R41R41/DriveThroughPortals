@@ -280,7 +280,7 @@ public final class PortalGhosts {
 
 	/** The crossing carried a vehicle with riders, but the player has no vehicle in the new level yet. */
 	public static boolean waitingForVehicle(Minecraft mc) {
-		return !held.isEmpty() && mc.player != null && mc.player.getVehicle() == null;
+		return heldVehicle() && mc.player != null && mc.player.getVehicle() == null;
 	}
 
 	/** Forgets the held pose (the crossing is over). */

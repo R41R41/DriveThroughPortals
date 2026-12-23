@@ -7,6 +7,7 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundMoveVehiclePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -43,6 +44,18 @@ public abstract class RespawnPlaceMixin {
 	@Inject(method = "handleMoveVehicle", at = @At("TAIL"))
 	private void renderingportal$afterVehicleCorrection(ClientboundMoveVehiclePacket packet, CallbackInfo ci) {
 		renderingportal$rootWasPlaced();
+	}
+
+	@Inject(method = "handleSetEntityMotion", at = @At("HEAD"))
+	private void renderingportal$beforeServerMotion(ClientboundSetEntityMotionPacket packet, CallbackInfo ci) {
+		if (Minecraft.getInstance().isSameThread()) {
+			WarpClient.beforeServerMotion();
+		}
+	}
+
+	@Inject(method = "handleSetEntityMotion", at = @At("TAIL"))
+	private void renderingportal$afterServerMotion(ClientboundSetEntityMotionPacket packet, CallbackInfo ci) {
+		WarpClient.afterServerMotion();
 	}
 
 	@Unique

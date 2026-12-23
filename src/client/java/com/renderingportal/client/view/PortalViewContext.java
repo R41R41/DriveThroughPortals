@@ -19,6 +19,8 @@ public final class PortalViewContext {
 	/** Dev only: -Drenderingportal.debugPanes=true logs one line per frame about every pane. */
 	public static final boolean DEBUG_NODEPTH = "true".equals(System.getProperty("renderingportal.debugNoDepth"));
 	public static final boolean DEBUG_PANES = "true".equals(System.getProperty("renderingportal.debugPanes"));
+	/** One line in the log at the end of each crossing: what the copy waited for. */
+	private static final boolean DEBUG_CROSSING = "true".equals(System.getProperty("renderingportal.debugCrossing"));
 
 	private static final boolean SWAP = !"false".equals(System.getProperty("renderingportal.view.swapLevel"));
 	private static ClientLevel viewLevel;
@@ -30,6 +32,10 @@ public final class PortalViewContext {
 
 	private static final long PENDING_MAX_NANOS = 5_000_000_000L;
 	private static final long BRIDGE_MAX_NANOS = 10_000_000_000L;
+	/** The copy stands in until this part of the terrain it shows is there in the real world too, but not longer than the time below. */
+	private static final float TERRAIN_ENOUGH = 0.97f;
+	private static final long TERRAIN_MAX_NANOS = 4_000_000_000L;
+	private static float terrainReady;
 	private static java.util.UUID pendingPortal;
 	private static int pendingSide;
 	private static ClientLevel pendingLevel;
@@ -90,6 +96,11 @@ public final class PortalViewContext {
 		pendingSwitched = false;
 		framesSinceSwitch = 0;
 		pendingData = null;
+	}
+
+	/** True from the moment the player went into a portal to this other dimension until the new world has taken over. */
+	public static boolean isCrossingTo(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension) {
+		return pendingPortal != null && dimension.equals(pendingDest) && System.nanoTime() - pendingSince <= PENDING_MAX_NANOS;
 	}
 
 	/**
@@ -208,6 +219,20 @@ public final class PortalViewContext {
 		return copy != null && copy.dimension().equals(mc.level.dimension()) ? copy : null;
 	}
 
+	/** After the copy of the new world has been drawn: looks how far the real one is. */
+	public static void noteBridgeDrawn(net.minecraft.client.renderer.LevelRenderer copy, net.minecraft.client.renderer.LevelRenderer real) {
+		if (System.nanoTime() - switchedAt > 300_000_000L) {
+			terrainReady = ArrivalTerrain.ready(copy, real);
+		}
+	}
+
+	/** For the test script: what the copy that stands in is still waiting for, or "none" when it does not stand in. */
+	public static String bridgeState(Minecraft mc) {
+		return pendingPortal == null || !pendingSwitched ? "none" : String.format(java.util.Locale.ROOT, "%dms,terrain=%.2f,settled=%b,chunks=%d,vehicle=%b,others=%b",
+				(System.nanoTime() - switchedAt) / 1_000_000L, terrainReady, ArrivalTerrain.settled(), mc.level.getChunkSource().getLoadedChunksCount(),
+				PortalGhosts.waitingForVehicle(mc), BridgeOthers.waiting());
+	}
+
 	/** Once per frame: which phase of a crossing the portal renderer is in. */
 	public static Crossing crossingPhase(Minecraft mc) {
 		if (pendingPortal == null) {
@@ -218,7 +243,7 @@ public final class PortalViewContext {
 			// the level is being replaced: keep waiting
 			return Crossing.NONE;
 		}
-		if (elapsed > PENDING_MAX_NANOS) {
+		if (!pendingSwitched && mc.level == pendingLevel && elapsed > PENDING_MAX_NANOS) {
 			clearPending();
 			return Crossing.NONE;
 		}
@@ -226,6 +251,8 @@ public final class PortalViewContext {
 			pendingSwitched = true;
 			framesSinceSwitch = 0;
 			switchedAt = System.nanoTime();
+			terrainReady = 0.0f;
+			ArrivalTerrain.begin();
 		}
 		if (!pendingSwitched) {
 			notePlayer();
@@ -236,10 +263,12 @@ public final class PortalViewContext {
 				&& (!PortalGhosts.waitingForVehicle(mc) || elapsed > 3_000_000_000L)
 				// the new level has not compiled its sections yet, so the real vehicle would not be drawn: keep the copy a little longer
 				&& System.nanoTime() - switchedAt > 700_000_000L
-				&& (!BridgeOthers.waiting() || System.nanoTime() - switchedAt > 1_500_000_000L);
+				&& (!BridgeOthers.waiting() || System.nanoTime() - switchedAt > 1_500_000_000L)
+				// or there would be nothing but fog until the terrain is built
+				&& (terrainReady >= TERRAIN_ENOUGH || System.nanoTime() - switchedAt > TERRAIN_MAX_NANOS);
 		if (enough || elapsed > BRIDGE_MAX_NANOS || !mc.level.dimension().equals(pendingDest)) {
-			if (DEBUG_PANES) {
-				com.renderingportal.RenderingPortalMod.LOGGER.info("[pane-debug] crossing over: enough={} elapsedMs={} frames={} chunks={} dim={} dest={}", enough, elapsed / 1_000_000L, framesSinceSwitch, mc.level.getChunkSource().getLoadedChunksCount(), mc.level.dimension().identifier(), pendingDest.identifier());
+			if (DEBUG_PANES || DEBUG_CROSSING) {
+				com.renderingportal.RenderingPortalMod.LOGGER.info("[portal-crossing] over: enough={} elapsedMs={} frames={} {}", enough, elapsed / 1_000_000L, framesSinceSwitch, bridgeState(mc));
 			}
 			clearPending();
 			return Crossing.NONE;

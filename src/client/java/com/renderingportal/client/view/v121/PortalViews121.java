@@ -135,7 +135,7 @@ public final class PortalViews121 {
 	public static void forwardTo(ClientLevel level, Consumer<LevelRenderer> action) {
 		for (ViewSlot121 slot : SLOTS.values()) {
 			if (slot.level == level) {
-				action.accept(slot.renderer);
+				com.renderingportal.client.world.RemoteGuard.passToViews(() -> action.accept(slot.renderer));
 			}
 		}
 	}
@@ -437,6 +437,9 @@ public final class PortalViews121 {
 		}
 		drawNestedPanes(mc, slot, pane, dest, viewRotation, camPos, obliqueSlice);
 		pane.slot = slot;
+		if (pane.bridge) {
+			PortalViewContext.noteBridgeDrawn(slot.renderer, mc.levelRenderer);
+		}
 		pane.live = true;
 		statLiveViews++;
 	}

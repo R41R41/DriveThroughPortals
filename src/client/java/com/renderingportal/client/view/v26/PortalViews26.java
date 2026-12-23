@@ -153,7 +153,7 @@ public final class PortalViews26 {
 	public static void forwardBlockChanged(ClientLevel level, BlockPos pos, int flags) {
 		for (ViewSlot26 slot : SLOTS.values()) {
 			if (slot.level == level) {
-				slot.extractor.blockChanged(pos, flags);
+				com.renderingportal.client.world.RemoteGuard.passToViews(() -> slot.extractor.blockChanged(pos, flags));
 			}
 		}
 	}
@@ -162,7 +162,7 @@ public final class PortalViews26 {
 			net.minecraft.world.level.block.state.BlockState newState) {
 		for (ViewSlot26 slot : SLOTS.values()) {
 			if (slot.level == level) {
-				slot.extractor.setBlockDirty(pos, oldState, newState);
+				com.renderingportal.client.world.RemoteGuard.passToViews(() -> slot.extractor.setBlockDirty(pos, oldState, newState));
 			}
 		}
 	}
@@ -170,7 +170,7 @@ public final class PortalViews26 {
 	public static void forwardSectionDirty(ClientLevel level, int x, int y, int z) {
 		for (ViewSlot26 slot : SLOTS.values()) {
 			if (slot.level == level) {
-				slot.extractor.setSectionDirtyWithNeighbors(x, y, z);
+				com.renderingportal.client.world.RemoteGuard.passToViews(() -> slot.extractor.setSectionDirtyWithNeighbors(x, y, z));
 			}
 		}
 	}
@@ -178,7 +178,7 @@ public final class PortalViews26 {
 	public static void forwardSectionDirtySingle(ClientLevel level, int x, int y, int z) {
 		for (ViewSlot26 slot : SLOTS.values()) {
 			if (slot.level == level) {
-				slot.extractor.setSectionDirty(x, y, z);
+				com.renderingportal.client.world.RemoteGuard.passToViews(() -> slot.extractor.setSectionDirty(x, y, z));
 			}
 		}
 	}
@@ -186,7 +186,7 @@ public final class PortalViews26 {
 	public static void forwardRangeDirty(ClientLevel level, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
 		for (ViewSlot26 slot : SLOTS.values()) {
 			if (slot.level == level) {
-				slot.extractor.setSectionRangeDirty(minX, minY, minZ, maxX, maxY, maxZ);
+				com.renderingportal.client.world.RemoteGuard.passToViews(() -> slot.extractor.setSectionRangeDirty(minX, minY, minZ, maxX, maxY, maxZ));
 			}
 		}
 	}
@@ -525,6 +525,9 @@ public final class PortalViews26 {
 		drawNestedPanes(mc, slot, pane, dest, viewRotation, camPos, obliqueSlice);
 		slot.framesRendered++;
 		pane.slot = slot;
+		if (pane.bridge) {
+			PortalViewContext.noteBridgeDrawn(slot.renderer, mc.levelRenderer);
+		}
 		pane.live = true;
 		statLiveViews++;
 	}

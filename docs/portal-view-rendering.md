@@ -72,3 +72,22 @@ read, the pack is assumed active) no live view is drawn; panes are flat colours.
 
 `-Pdev=true` enables `/portalmod dev scene <faceA> <wA> <hA> <faceB> <wB> <hB> <same|nether>` and
 `/portalmod dev camera <x> <y> <z> <yaw> <pitch>`, and logs `[portal-perf]` lines (fps, panes, view time).
+
+## Into another dimension without a loading screen
+
+- `CrossingScreenMixin` leaves out the vanilla loading screen when the player comes through a portal. "Loaded" is reported to the server as
+  soon as the chunk the player stands in is there (`ClientLevel.hasChunkAt` always says yes: ask the chunk source). If it does not come
+  for 5 seconds, the normal loading screen appears after all.
+- A rider who does not steer (minecart, back seat) is moved by the server alone: `WarpClient.beforeNewLevel` finds the portal the vehicle
+  was heading for when the new world arrives, so the bridge view is there from the first frame.
+- Right after the crossing the server sends speed 0 for the vehicle the player steers (it does not simulate it). `WarpClient` keeps the
+  speed (`afterServerMotion`).
+- The copy of the new world stands in until the real terrain is built (`ArrivalTerrain`: 97 % of the sections the copy draws are there, or
+  nothing is left to build), at most 4 seconds. Ending it by the number of arrived chunks alone showed a second or two of bare fog.
+- `-Drenderingportal.debugCrossing=true` logs one line per crossing: how long the copy stood in and what it waited for.
+- RaceLine moves its vehicles before the chunks are there, so with it "loaded" is reported at once for the driver.
+
+## Changes behind the portal
+
+`RemoteGuard` keeps changes of the copy away from the main world's renderer. The renderers of the portal views draw the copy and must hear of
+them: pass changes on with `RemoteGuard.passToViews`, or a block placed behind the portal stays invisible until the chunk is loaded again.
