@@ -38,8 +38,8 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Server side of the remote view: while a player is near a portal that leads to another dimension, the area in
- * front of the exit is kept loaded (a ticket that expires by itself) and its chunks are sent to that player in
+ * Server side of the remote view: while a player is near a portal that leads to another dimension, or so far away
+ * in the same one that the player does not have the terrain there, the area in front of the exit is kept loaded (a ticket that expires by itself) and its chunks are sent to that player in
  * {@link RemotePayloads}; block and light changes in those chunks follow. Players without the mod get nothing.
  *
  * <p>Range: nearest portals first; a portal counts when the player is closer than
@@ -63,6 +63,12 @@ public final class RemoteViewServer {
 	public static final int VIEW_RADIUS_CHUNKS = 38;
 	static final int MAX_CHUNKS_PER_DIM = 160;
 	static final int MAX_CHUNKS_PER_PLAYER = 240;
+	/** Copies of far parts of the player's own dimension at a time. */
+	static final int MAX_FAR = 3;
+	/** An exit this close (chunks) to the middle of such a copy shares it. */
+	static final int SHARE_FAR_CHUNKS = VIEW_RADIUS_CHUNKS - 14;
+	/** After the player went to where a copy shows, the client still uses it: it is closed this many ticks later. */
+	static final int LEAVE_TICKS = 40;
 	static final int SEND_BUDGET_PER_SCAN = 16;
 	static final int BLOCKS_PER_TICK = 256;
 	static final int LIGHT_DELAY_TICKS = 10;
@@ -82,7 +88,7 @@ public final class RemoteViewServer {
 			return;
 		}
 		for (var e : st.dims.entrySet()) {
-			ServerLevel level = player.level().getServer().getLevel(e.getKey());
+			ServerLevel level = player.level().getServer().getLevel(e.getValue().dimension);
 			StringBuilder sb = new StringBuilder();
 			long total = 0;
 			int n = 0;
@@ -105,15 +111,19 @@ public final class RemoteViewServer {
 	}
 
 	private static final class DimState {
+		final ResourceKey<Level> dimension;
 		final int centerX;
 		final int centerZ;
 		final LongOpenHashSet sent = new LongOpenHashSet();
 		int lastOpenTick;
 		int wanted;
 		long bytes;
+		/** The server tick when it is closed because the player is there now, or 0. */
+		int leaving;
 		final RemoteEntities.Tracker entities = new RemoteEntities.Tracker();
 
-		DimState(int centerX, int centerZ) {
+		DimState(ResourceKey<Level> dimension, int centerX, int centerZ) {
+			this.dimension = dimension;
 			this.centerX = centerX;
 			this.centerZ = centerZ;
 		}
@@ -124,18 +134,27 @@ public final class RemoteViewServer {
 		Vec3 lastPos;
 		double speed;
 		Set<UUID> active = new HashSet<>();
+		/** By the name of the copy, see {@link RemoteKey}. */
 		final Map<ResourceKey<Level>, DimState> dims = new LinkedHashMap<>();
+		/** Portals in the player's own dimension whose exit is shown from a copy: they keep it, the view must not jump between the two. */
+		Set<UUID> far = new HashSet<>();
+		int farCount;
 		int lastLogTick;
 		String lastLog = "";
 	}
 
-	/** One dimension that some portal near the player leads to. */
+	/** One copy that some portal near the player leads to. */
 	private static final class Want {
+		final ResourceKey<Level> dimension;
 		final LongLinkedOpenHashSet chunks = new LongLinkedOpenHashSet();
 		int centerX;
 		int centerZ;
 		boolean hasCenter;
 		int portals;
+
+		Want(ResourceKey<Level> dimension) {
+			this.dimension = dimension;
+		}
 	}
 
 	public static void register() {
@@ -150,8 +169,8 @@ public final class RemoteViewServer {
 	/** True when the player has a remote copy of {@code dimension} with this chunk (for tests and diagnostics). */
 	public static boolean hasSent(UUID player, ResourceKey<Level> dimension, int chunkX, int chunkZ) {
 		PlayerState st = STATES.get(player);
-		DimState ds = st == null ? null : st.dims.get(dimension);
-		return ds != null && ds.sent.contains(RemoteRegion.pack(chunkX, chunkZ));
+		return st != null && st.dims.values().stream()
+				.anyMatch(ds -> ds.dimension.equals(dimension) && ds.sent.contains(RemoteRegion.pack(chunkX, chunkZ)));
 	}
 
 	private static void tick(MinecraftServer server) {
@@ -172,7 +191,7 @@ public final class RemoteViewServer {
 				continue;
 			}
 			for (var d : entry.getValue().dims.entrySet()) {
-				ServerLevel target = server.getLevel(d.getKey());
+				ServerLevel target = server.getLevel(d.getValue().dimension);
 				if (target == null) {
 					continue;
 				}
@@ -204,7 +223,7 @@ public final class RemoteViewServer {
 				st.dims.clear();
 			}
 			for (var e : st.dims.entrySet()) {
-				watched.computeIfAbsent(e.getKey(), k -> new LongOpenHashSet()).addAll(e.getValue().sent);
+				watched.computeIfAbsent(e.getValue().dimension, k -> new LongOpenHashSet()).addAll(e.getValue().sent);
 			}
 		}
 		RemoteChanges.setWatched(watched);
@@ -216,6 +235,7 @@ public final class RemoteViewServer {
 			// changed dimension (the client throws its copies away by itself) or first scan
 			st.dims.clear();
 			st.active = new HashSet<>();
+			st.far = new HashSet<>();
 			st.level = level;
 			st.lastPos = null;
 			st.speed = 0.0;
@@ -231,11 +251,12 @@ public final class RemoteViewServer {
 
 		Map<ResourceKey<Level>, Want> wants = new LinkedHashMap<>();
 		Set<UUID> nowActive = new HashSet<>();
+		Set<UUID> nowFar = new HashSet<>();
 		if (!PortalRegistry.isEmpty(level)) {
 			List<PortalInfo> near = new ArrayList<>();
 			for (PortalInfo portal : PortalApi.getPortals(level)) {
 				PortalLink link = portal.link().orElse(null);
-				if (link == null || link.dimension().equals(level.dimension())) {
+				if (link == null) {
 					continue;
 				}
 				double limit = trigger + (st.active.contains(portal.id()) ? HYSTERESIS : 0.0);
@@ -249,11 +270,22 @@ public final class RemoteViewServer {
 				if (server.getLevel(link.dimension()) == null) {
 					continue;
 				}
+				ResourceKey<Level> name = link.dimension();
+				if (name.equals(level.dimension())) {
+					if (!st.far.contains(portal.id()) && inView(player, link)) {
+						continue;
+					}
+					name = farName(st, wants, link);
+					if (name == null) {
+						continue;
+					}
+					nowFar.add(portal.id());
+				}
 				nowActive.add(portal.id());
-				Want want = wants.computeIfAbsent(link.dimension(), k -> new Want());
+				Want want = wants.computeIfAbsent(name, k -> new Want(link.dimension()));
 				want.portals++;
 				if (!want.hasCenter) {
-					DimState existing = st.dims.get(link.dimension());
+					DimState existing = st.dims.get(name);
 					want.centerX = existing != null ? existing.centerX : Math.floorDiv((int) Math.floor(link.center().x), 16);
 					want.centerZ = existing != null ? existing.centerZ : Math.floorDiv((int) Math.floor(link.center().z), 16);
 					want.hasCenter = true;
@@ -271,6 +303,7 @@ public final class RemoteViewServer {
 			}
 		}
 		st.active = nowActive;
+		st.far = nowFar;
 
 		// per-player cap: nearest dimensions (first in the map) keep their share
 		int budgetChunks = MAX_CHUNKS_PER_PLAYER;
@@ -291,6 +324,9 @@ public final class RemoteViewServer {
 		var dimIt = st.dims.entrySet().iterator();
 		while (dimIt.hasNext()) {
 			var e = dimIt.next();
+			if (e.getValue().leaving > t) {
+				continue;
+			}
 			if (!wants.containsKey(e.getKey())) {
 				ServerPlayNetworking.send(player, new RemotePayloads.Close(e.getKey()));
 				RenderingPortalMod.LOGGER.info("[remote-server] {}: close {} (had {} chunks, {} KB on the wire)", player.getName().getString(), e.getKey().identifier(), e.getValue().sent.size(), e.getValue().bytes >> 10);
@@ -302,16 +338,16 @@ public final class RemoteViewServer {
 		for (var entry : wants.entrySet()) {
 			ResourceKey<Level> dim = entry.getKey();
 			Want want = entry.getValue();
-			ServerLevel target = server.getLevel(dim);
+			ServerLevel target = server.getLevel(want.dimension);
 			DimState ds = st.dims.get(dim);
 			if (ds == null) {
-				ds = new DimState(want.centerX, want.centerZ);
+				ds = new DimState(want.dimension, want.centerX, want.centerZ);
 				st.dims.put(dim, ds);
-				sendOpen(player, target, ds, t);
+				sendOpen(player, target, dim, ds, t);
 				RenderingPortalMod.LOGGER.info("[remote-server] {}: open {} center chunk {},{} wanted {} chunks from {} portal(s)",
 						player.getName().getString(), dim.identifier(), ds.centerX, ds.centerZ, want.chunks.size(), want.portals);
 			} else if (t - ds.lastOpenTick >= OPEN_REFRESH_TICKS) {
-				sendOpen(player, target, ds, t);
+				sendOpen(player, target, dim, ds, t);
 			}
 			ds.wanted = want.chunks.size();
 
@@ -372,7 +408,61 @@ public final class RemoteViewServer {
 		}
 	}
 
-	private static void sendOpen(ServerPlayer player, ServerLevel target, DimState ds, int t) {
+	/** True when the player has the terrain right in front of this exit in its own dimension. */
+	private static boolean inView(ServerPlayer player, PortalLink link) {
+		var view = player.getChunkTrackingView();
+		for (long c : RemoteRegion.nearest(link.center().x, link.center().z, link.normal().x, link.normal().z)) {
+			if (!view.contains(RemoteRegion.unpackX(c), RemoteRegion.unpackZ(c))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** The copy that shows this far exit: one that is there already when the exit is near enough to its middle. Null when there are too many. */
+	private static ResourceKey<Level> farName(PlayerState st, Map<ResourceKey<Level>, Want> wants, PortalLink link) {
+		int x = Math.floorDiv((int) Math.floor(link.center().x), 16);
+		int z = Math.floorDiv((int) Math.floor(link.center().z), 16);
+		int count = 0;
+		for (var e : wants.entrySet()) {
+			if (RemoteKey.isFar(e.getKey())) {
+				count++;
+				if (Math.max(Math.abs(e.getValue().centerX - x), Math.abs(e.getValue().centerZ - z)) <= SHARE_FAR_CHUNKS) {
+					return e.getKey();
+				}
+			}
+		}
+		if (count >= MAX_FAR) {
+			return null;
+		}
+		for (var e : st.dims.entrySet()) {
+			if (RemoteKey.isFar(e.getKey()) && e.getValue().leaving == 0 && !wants.containsKey(e.getKey())
+					&& Math.max(Math.abs(e.getValue().centerX - x), Math.abs(e.getValue().centerZ - z)) <= SHARE_FAR_CHUNKS) {
+				return e.getKey();
+			}
+		}
+		return RemoteKey.far(++st.farCount, link.dimension());
+	}
+
+	/**
+	 * The player went through a portal inside its own dimension. A copy of where it is now is the client's to use until the real terrain is
+	 * there; no other portal may count on it any more.
+	 */
+	public static void movedInside(ServerPlayer player) {
+		PlayerState st = STATES.get(player.getUUID());
+		if (st == null) {
+			return;
+		}
+		long here = RemoteRegion.pack(player.blockPosition().getX() >> 4, player.blockPosition().getZ() >> 4);
+		for (var e : st.dims.entrySet()) {
+			if (RemoteKey.isFar(e.getKey()) && e.getValue().leaving == 0 && e.getValue().sent.contains(here)) {
+				e.getValue().leaving = player.level().getServer().getTickCount() + LEAVE_TICKS;
+				st.far.clear();
+			}
+		}
+	}
+
+	private static void sendOpen(ServerPlayer player, ServerLevel target, ResourceKey<Level> name, DimState ds, int t) {
 		//? if >=26.1 {
 		/*long dayTime = 0L;
 		*///?} else {
@@ -386,7 +476,7 @@ public final class RemoteViewServer {
 		clockBuf.readBytes(clocks);
 		*///?}
 		ServerPlayNetworking.send(player, new RemotePayloads.Open(
-				target.dimension(),
+				name,
 				target.dimensionTypeRegistration().unwrapKey().orElseThrow().identifier(),
 				target.isFlat(),
 				target.getSeaLevel(),
@@ -416,22 +506,29 @@ public final class RemoteViewServer {
 				continue;
 			}
 			for (var entry : STATES.entrySet()) {
-				DimState ds = entry.getValue().dims.get(dim);
-				ServerPlayer player = ds == null ? null : server.getPlayerList().getPlayer(entry.getKey());
+				ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
 				if (player == null) {
 					continue;
 				}
-				for (BlockPos pos : blocks) {
-					if (ds.sent.contains(RemoteRegion.pack(pos.getX() >> 4, pos.getZ() >> 4))) {
-						ServerPlayNetworking.send(player, new RemotePayloads.Block(dim, new ClientboundBlockUpdatePacket(target, pos)));
+				for (var e : entry.getValue().dims.entrySet()) {
+					if (e.getValue().dimension.equals(dim)) {
+						sendChanges(player, target, e.getKey(), e.getValue(), blocks, lights);
 					}
 				}
-				for (long c : lights) {
-					if (ds.sent.contains(c)) {
-						ServerPlayNetworking.send(player, new RemotePayloads.Light(dim,
-								new ClientboundLightUpdatePacket(new ChunkPos(RemoteRegion.unpackX(c), RemoteRegion.unpackZ(c)), target.getLightEngine(), null, null)));
-					}
-				}
+			}
+		}
+	}
+
+	private static void sendChanges(ServerPlayer player, ServerLevel target, ResourceKey<Level> name, DimState ds, List<BlockPos> blocks, List<Long> lights) {
+		for (BlockPos pos : blocks) {
+			if (ds.sent.contains(RemoteRegion.pack(pos.getX() >> 4, pos.getZ() >> 4))) {
+				ServerPlayNetworking.send(player, new RemotePayloads.Block(name, new ClientboundBlockUpdatePacket(target, pos)));
+			}
+		}
+		for (long c : lights) {
+			if (ds.sent.contains(c)) {
+				ServerPlayNetworking.send(player, new RemotePayloads.Light(name,
+						new ClientboundLightUpdatePacket(new ChunkPos(RemoteRegion.unpackX(c), RemoteRegion.unpackZ(c)), target.getLightEngine(), null, null)));
 			}
 		}
 	}

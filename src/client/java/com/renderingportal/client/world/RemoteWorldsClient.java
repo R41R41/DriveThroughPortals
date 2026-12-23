@@ -24,10 +24,12 @@ public final class RemoteWorldsClient implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(RemotePayloads.Light.TYPE, (payload, context) -> RemoteWorlds.onLight(payload));
 		ClientPlayNetworking.registerGlobalReceiver(RemotePayloads.Entities.TYPE, (payload, context) -> RemoteWorlds.onEntities(payload));
 		ClientPlayNetworking.registerGlobalReceiver(RemotePayloads.Close.TYPE, (payload, context) -> RemoteWorlds.onClose(payload));
+		ClientPlayNetworking.registerGlobalReceiver(RemotePayloads.Carried.TYPE, (payload, context) -> com.renderingportal.warp.WarpClient.onCarried(payload));
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> RemoteWorlds.dropAll("joined"));
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> RemoteWorlds.dropAll("disconnected"));
 		ClientTickEvents.END_CLIENT_TICK.register(client -> RemoteWorlds.tick());
 		PortalWorlds.setProvider(RemoteWorlds::get);
+		PortalWorlds.setFarProvider(RemoteWorlds::far);
 		PortalWorlds.setBridgeProvider(RemoteWorlds::bridge);
 	}
 }

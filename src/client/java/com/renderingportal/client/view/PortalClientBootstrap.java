@@ -24,6 +24,7 @@ public final class PortalClientBootstrap {
 	/**
 	 * Twice a second, walk the loaded chunks around the player and sync every portal block entity into the
 	 * manager. The sync listener normally does this on its own; the sweep catches the race at the first chunk load.
+	 * Portals that are gone are taken out.
 	 */
 	private static void sweepLoadedPortals(Minecraft client) {
 		sweepCounter++;
@@ -31,6 +32,9 @@ public final class PortalClientBootstrap {
 			return;
 		}
 		ClientChunkCache chunks = client.level.getChunkSource();
+		PortalClientManager.removeIf(portal -> portal.dimension().equals(client.level.dimension())
+				&& chunks.hasChunk(portal.originBlockPos().getX() >> 4, portal.originBlockPos().getZ() >> 4)
+				&& !(client.level.getBlockEntity(portal.originBlockPos()) instanceof PortalBlockEntity));
 		int chunkX = client.player.blockPosition().getX() >> 4;
 		int chunkZ = client.player.blockPosition().getZ() >> 4;
 		int radius = 8;

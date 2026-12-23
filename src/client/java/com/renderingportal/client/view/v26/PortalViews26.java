@@ -59,7 +59,7 @@ import org.joml.Vector4f;
  * {@code LevelRenderer.render} (so after the final pass of a shader pack) the panes are drawn over the picture.
  */
 public final class PortalViews26 {
-	private record SlotKey(ResourceKey<Level> dimension, int index) {
+	private record SlotKey(ClientLevel level, int index) {
 	}
 
 	/** One pane of this frame. */
@@ -250,18 +250,18 @@ public final class PortalViews26 {
 		CameraRenderState saved = copy(main);
 		GpuBufferSlice savedProjection = RenderSystem.getProjectionMatrixBuffer();
 		ProjectionType savedProjectionType = RenderSystem.getProjectionType();
-		Map<ResourceKey<Level>, Integer> usedPerDimension = new HashMap<>();
+		Map<ClientLevel, Integer> usedPerLevel = new HashMap<>();
 		try {
 			for (int i = 0; i < live; i++) {
 				FramePane pane = PANES.get(i);
-				ClientLevel dest = pane.bridge ? PortalWorlds.bridge() : PortalWorlds.get(pane.destination);
+				ClientLevel dest = pane.bridge ? PortalWorlds.bridge() : PortalWorlds.get(pane.exit);
 				if (PortalViewContext.DEBUG_PANES) {
 					RenderingPortalMod.LOGGER.info("[pane-debug] i={} dist={} destNull={} chunks={} cam={}", i, PaneGeometry.distanceToPlate(pane.portal, main.pos), dest == null, dest == null ? -1 : dest.getChunkSource().getLoadedChunksCount(), main.pos);
 				}
 				if (dest == null) {
 					continue;
 				}
-				int index = usedPerDimension.merge(pane.destination, 1, Integer::sum) - 1;
+				int index = usedPerLevel.merge(dest, 1, Integer::sum) - 1;
 				try {
 					PortalViewContext.begin(dest);
 					if (!pane.bridge) {
@@ -401,9 +401,10 @@ public final class PortalViews26 {
 		int width = Math.max(16, Math.round(mainTarget.width * PortalViewSettings.scale()));
 		int height = Math.max(16, Math.round(mainTarget.height * PortalViewSettings.scale()));
 		int viewDistance = PortalViewSettings.distance();
+		int worldDistance = mc.options.getEffectiveRenderDistance();
 		PortalViewSettings.setRenderDistanceOverride(viewDistance);
 
-		ViewSlot26 slot = acquireSlot(mc, new SlotKey(pane.destination, index), dest, width, height);
+		ViewSlot26 slot = acquireSlot(mc, new SlotKey(dest, index), dest, width, height);
 		slot.lastUsedFrame = frame;
 		slot.ensureSize(width, height);
 		slot.copyCloudTexture(mc);
@@ -464,7 +465,11 @@ public final class PortalViews26 {
 			slot.lastProbeNanos = nowNanos;
 		}
 
-		FogData fogData = slot.fog.setupFog(camera, viewDistance, deltaTracker, 0.0f, dest, false);
+		// the colours of the sky depend on the view distance: those of the world itself, or they would jump when the player comes out. Only
+		// the terrain ends earlier.
+		FogData fogData = slot.fog.setupFog(camera, worldDistance, deltaTracker, 0.0f, dest, false);
+		fogData.renderDistanceEnd = viewDistance * 16.0f;
+		fogData.renderDistanceStart = PortalViewSettings.terrainFogStart(viewDistance);
 		if (PortalViewContext.DEBUG_PANES && (pane.bridge || frame % 30 == 0)) {
 			var pr = camera.attributeProbe();
 			RenderingPortalMod.LOGGER.info("[pane-debug] fog bridge={} dest={} envStart={} envEnd={} rdStart={} rdEnd={} color={} probeFog={} probeStart={} probeEnd={} sky={} vd={} void={} minY={} camY={} realVoid={} realMinY={} realDim={}", pane.bridge, dest.dimension().identifier(),
@@ -582,7 +587,7 @@ public final class PortalViews26 {
 
 	/** Depth 1: the other portals seen inside a view are drawn as flat colours (no view inside a view). */
 	private static void drawNestedPanes(Minecraft mc, ViewSlot26 slot, FramePane pane, ClientLevel dest, Matrix4f viewRotation, Vec3 camPos, GpuBufferSlice projection) {
-		if (PortalViewSettings.maxNesting() < 1 || PortalViewContext.drawingOtherWorld()) {
+		if (PortalViewSettings.maxNesting() < 1 || !dest.dimension().equals(PortalViewContext.playerLevel().dimension())) {
 			return;
 		}
 		List<PaneDrawer26.Pane> nested = new ArrayList<>();
@@ -655,12 +660,15 @@ public final class PortalViews26 {
 
 	private static ViewSlot26 acquireSlot(Minecraft mc, SlotKey key, ClientLevel level, int width, int height) {
 		ViewSlot26 slot = SLOTS.get(key);
-		if (slot != null && slot.level != level) {
-			slot.close();
-			SLOTS.remove(key);
-			slot = null;
-		}
 		if (slot == null) {
+			// make room: the views of worlds that are gone
+			SLOTS.values().removeIf(old -> {
+				boolean gone = old.level != PortalViewContext.playerLevel() && !com.renderingportal.client.world.RemoteWorlds.isCopy(old.level);
+				if (gone) {
+					old.close();
+				}
+				return gone;
+			});
 			slot = new ViewSlot26(mc, level, width, height);
 			SLOTS.put(key, slot);
 		}

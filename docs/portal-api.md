@@ -36,6 +36,10 @@ This describes the portal data model and the crossing logic (rewritten 2026-12-2
   plates loaded in the level. Works from both sides of a plate and at any speed. A position that the server sets
   (`/tp`, ender pearl, correction) is not a movement: the next segment starts there. Segments longer than 64 blocks are
   ignored.
+- The plate is half a block in front of what it was placed on, and only the center of a body counts. Somebody who stands on a floor
+  plate, or a boat against a wall, never gets that far: they go through as soon as they touch the block behind the plate
+  (`PortalTouch`). Not the one they have just come out of, until they have left it. Arrows and other things that fly go through
+  before they hit that block (`ProjectileMixin`).
 - Where the body comes out (`PortalPlacement`): the turned center, moved to where the upright box fits the exit plate, so
   nobody comes out with their feet in the ground. Out of a wall: inside the plate (what stuck out of an entrance in a wall may
   stick out of the exit as well, so two plates of the same size in walls change nothing). Out of a floor or a ceiling: the
@@ -79,7 +83,8 @@ This describes the portal data model and the crossing logic (rewritten 2026-12-2
 
 - `PortalData` has `center normal up right width height facing dimension link`. Do not assume `up = (0,1,0)` or that the
   anchor is the plate center (even widths).
-- `link()` can point to another dimension; the client keeps a copy of the part near the exit (`PortalWorlds`).
+- `link()` can point to another dimension, or to a place of the same one that is too far away to be loaded; the client keeps a copy of
+  the part near the exit (`PortalWorlds`).
 
 ## Drawing for the view behind a portal (other mods' render hooks)
 

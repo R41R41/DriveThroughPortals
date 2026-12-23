@@ -51,7 +51,7 @@ import org.joml.Vector4f;
  * that clips at the exit plane, and the pane pastes that texture over the picture.
  */
 public final class PortalViews121 {
-	private record SlotKey(ResourceKey<Level> dimension, int index) {
+	private record SlotKey(ClientLevel level, int index) {
 	}
 
 	private static final class FramePane {
@@ -183,18 +183,18 @@ public final class PortalViews121 {
 		int live = shaderPack ? 0 : Math.min(PortalViewSettings.panes(), PANES.size());
 		GpuBufferSlice savedProjection = RenderSystem.getProjectionMatrixBuffer();
 		ProjectionType savedProjectionType = RenderSystem.getProjectionType();
-		Map<ResourceKey<Level>, Integer> usedPerDimension = new HashMap<>();
+		Map<ClientLevel, Integer> usedPerLevel = new HashMap<>();
 		try {
 			for (int i = 0; i < live; i++) {
 				FramePane pane = PANES.get(i);
-				ClientLevel dest = pane.bridge ? PortalWorlds.bridge() : PortalWorlds.get(pane.destination);
+				ClientLevel dest = pane.bridge ? PortalWorlds.bridge() : PortalWorlds.get(pane.exit);
 				if (PortalViewContext.DEBUG_PANES) {
 					RenderingPortalMod.LOGGER.info("[pane-debug] i={} dist={} destNull={} chunks={} cam={}", i, com.renderingportal.viewmath.PaneGeometry.distanceToPlate(pane.portal, camPos), dest == null, dest == null ? -1 : dest.getChunkSource().getLoadedChunksCount(), camPos);
 				}
 				if (dest == null) {
 					continue;
 				}
-				int index = usedPerDimension.merge(pane.destination, 1, Integer::sum) - 1;
+				int index = usedPerLevel.merge(dest, 1, Integer::sum) - 1;
 				try {
 					PortalViewContext.begin(dest);
 					if (!pane.bridge) {
@@ -321,9 +321,10 @@ public final class PortalViews121 {
 		int width = Math.max(16, Math.round(mainTarget.width * PortalViewSettings.scale()));
 		int height = Math.max(16, Math.round(mainTarget.height * PortalViewSettings.scale()));
 		int viewDistance = PortalViewSettings.distance();
+		int worldDistance = mc.options.getEffectiveRenderDistance();
 		PortalViewSettings.setRenderDistanceOverride(viewDistance);
 
-		ViewSlot121 slot = acquireSlot(mc, new SlotKey(pane.destination, index), dest, width, height);
+		ViewSlot121 slot = acquireSlot(mc, new SlotKey(dest, index), dest, width, height);
 		slot.lastUsedFrame = frame;
 		slot.ensureSize(width, height);
 		slot.copyCloudTexture(mc);
@@ -390,7 +391,15 @@ public final class PortalViews121 {
 		cs.orientation = new Quaternionf(orientation);
 
 		slot.fog.endFrame();
-		Vector4f fogColor = slot.fog.setupFog(camera, viewDistance, deltaTracker, 0.0f, dest);
+		// the colours of the sky depend on the view distance: those of the world itself, or they would jump when the player comes out. Only
+		// the terrain ends earlier (FogDistanceMixin121).
+		PortalViewSettings.setTerrainFog(viewDistance);
+		Vector4f fogColor;
+		try {
+			fogColor = slot.fog.setupFog(camera, worldDistance, deltaTracker, 0.0f, dest);
+		} finally {
+			PortalViewSettings.setTerrainFog(0);
+		}
 		GpuBufferSlice fogBuffer = slot.fog.getBuffer(FogRenderer.FogMode.WORLD);
 
 		GpuBufferSlice plainSlice = projectionBuffer(viewNo * 2).getBuffer(projection);
@@ -446,7 +455,7 @@ public final class PortalViews121 {
 
 	/** Depth 1: the other portals seen inside a view are drawn as flat colours (no view inside a view). */
 	private static void drawNestedPanes(Minecraft mc, ViewSlot121 slot, FramePane pane, ClientLevel dest, Matrix4f viewRotation, Vec3 camPos, GpuBufferSlice projection) {
-		if (PortalViewSettings.maxNesting() < 1 || PortalViewContext.drawingOtherWorld()) {
+		if (PortalViewSettings.maxNesting() < 1 || !dest.dimension().equals(PortalViewContext.playerLevel().dimension())) {
 			return;
 		}
 		List<PaneDrawer121.Pane> nested = new ArrayList<>();
@@ -473,12 +482,15 @@ public final class PortalViews121 {
 
 	private static ViewSlot121 acquireSlot(Minecraft mc, SlotKey key, ClientLevel level, int width, int height) {
 		ViewSlot121 slot = SLOTS.get(key);
-		if (slot != null && slot.level != level) {
-			slot.close();
-			SLOTS.remove(key);
-			slot = null;
-		}
 		if (slot == null) {
+			// make room: the views of worlds that are gone
+			SLOTS.values().removeIf(old -> {
+				boolean gone = old.level != PortalViewContext.playerLevel() && !com.renderingportal.client.world.RemoteWorlds.isCopy(old.level);
+				if (gone) {
+					old.close();
+				}
+				return gone;
+			});
 			slot = new ViewSlot121(mc, level, width, height);
 			SLOTS.put(key, slot);
 		}

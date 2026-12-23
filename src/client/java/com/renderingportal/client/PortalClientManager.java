@@ -30,6 +30,14 @@ public final class PortalClientManager {
 		}
 	}
 
+	public static void removeIf(java.util.function.Predicate<PortalData> gone) {
+		for (Map.Entry<BlockPos, PortalData> e : BY_POS.entrySet()) {
+			if (gone.test(e.getValue())) {
+				remove(e.getKey());
+			}
+		}
+	}
+
 	public static Optional<PortalData> get(UUID id) {
 		BlockPos pos = POS_BY_ID.get(id);
 		if (pos == null) {

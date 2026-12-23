@@ -8,9 +8,9 @@ whatever goes through keeps its speed.
 ![A portal to the Nether standing in the overworld](docs/images/portal.png)
 
 - **See the other side.** The world behind the portal is really drawn, with its own sky, fog, light and mobs.
-- **Go through without stopping.** Players, boats with their riders, horses, items, arrows: all keep their speed and direction.
-- **Walls, floors and ceilings,** from 1 x 1 to 16 x 16 blocks.
-- **Another dimension** works like the same one. There is no loading screen in the way.
+- **Go through without stopping.** Players, boats with their riders, minecarts, horses, items, arrows: all keep their speed and direction.
+- **Walls, floors and ceilings,** from 1 x 1 to 16 x 16 blocks. Step on a portal on the floor and you go through; jump into one on the ceiling.
+- **Another dimension, or thousands of blocks away,** works like next door. There is no loading screen in the way.
 
 ## Requirements
 
@@ -36,7 +36,7 @@ Craft the items, or take them from the creative menu (*Functional Blocks* and *T
 2. Right-click the first one with the **Portal Linker**, then the second one. They may be in different dimensions.
 3. Walk, ride or throw something through.
 
-Sneak + right-click with the linker removes a link.
+Sneak + right-click with the linker removes a link. Any part of the portal will do.
 
 | Command | What it does |
 | --- | --- |
@@ -57,6 +57,7 @@ With [RaceLine](https://github.com/R41R41/RaceLine), a mod for drawing race cour
 
 - With a shader pack turned on (Iris), portals show a flat colour instead of the live view. Going through still works.
 - A portal seen through another portal shows a flat colour.
+- At most three far places of your own dimension are shown behind portals at once (the nearest portals first).
 - When you follow somebody closely, they are not drawn for a moment (about 0.05 seconds) while they cross.
 
 ## For mod authors

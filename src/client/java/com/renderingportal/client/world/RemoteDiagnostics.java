@@ -35,7 +35,7 @@ final class RemoteDiagnostics {
 	}
 
 	static void opened(RemoteWorlds.Remote r) {
-		if (!DEV) {
+		if (!DEV || com.renderingportal.remote.RemoteKey.isFar(r.name)) { // measuring stops everything for a moment: not in the middle of a crossing
 			return;
 		}
 		baseHeap = usedHeap();
@@ -47,7 +47,7 @@ final class RemoteDiagnostics {
 	}
 
 	static void dropped(RemoteWorlds.Remote r) {
-		if (!DEV) {
+		if (!DEV || com.renderingportal.remote.RemoteKey.isFar(r.name)) {
 			return;
 		}
 		DROPPED.add(new java.lang.ref.WeakReference<Object>(r.level));

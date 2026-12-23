@@ -40,9 +40,33 @@ public final class PortalServerWarp {
 	 * track, just arrived in another dimension) moves them before that, and the old position would stay in front of the portal: after the
 	 * cooldown the whole way since the arrival would count as one step through the portal, and the entity would be sent back.
 	 */
-	private static final Map<ServerLevel, Map<UUID, Vec3>> LAST_SEEN = new WeakHashMap<>();
+	private static final Map<ServerLevel, Map<UUID, Seen>> LAST_SEEN = new WeakHashMap<>();
+
+	private record Seen(Vec3 position, Vec3 velocity) {
+		static Seen of(Entity entity) {
+			return new Seen(entity.position(), entity.getDeltaMovement());
+		}
+	}
+
+	/** How long (ticks) the chunks around the exit may take before the game's own rules count again, see {@link #stillRides}. */
+	private static final int KEEP_VEHICLE_TICKS = 200;
+	/** The server tick until which a player who went through a portal inside a dimension keeps the vehicle. */
+	private static final Map<UUID, Integer> KEEP_VEHICLE = new HashMap<>();
 
 	private PortalServerWarp() {
+	}
+
+	/** True when {@code entity} is what the player rides (or rides along) and has just taken them through a portal inside this dimension. */
+	public static boolean stillRides(ServerPlayer player, Entity entity) {
+		Integer until = KEEP_VEHICLE.get(player.getUUID());
+		if (until == null) {
+			return false;
+		}
+		if (player.level().getServer().getTickCount() > until) {
+			KEEP_VEHICLE.remove(player.getUUID());
+			return false;
+		}
+		return player.isPassenger() && entity.getRootVehicle() == player.getRootVehicle();
 	}
 
 	public static void register() {
@@ -54,6 +78,7 @@ public final class PortalServerWarp {
 		ServerPlayNetworking.registerGlobalReceiver(WarpRequestPayload.TYPE,
 				(payload, context) -> handleRequest(context.player(), payload));
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_WORLD_TICK.register(PortalServerWarp::tickLevel);
+		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(server -> KEEP_VEHICLE.clear());
 	}
 
 	/**
@@ -68,7 +93,8 @@ public final class PortalServerWarp {
 		} else if (root.getControllingPassenger() instanceof ServerPlayer player) {
 			driver = player;
 		}
-		return driver != null && ServerPlayNetworking.canSend(driver, WarpRequestPayload.TYPE);
+		// WarpRequestPayload itself only goes to the server: canSend would say no for everybody
+		return driver != null && ServerPlayNetworking.canSend(driver, com.renderingportal.remote.RemotePayloads.Open.TYPE);
 	}
 
 	/** Every tick: finds server-driven entities that went through a portal during the tick. */
@@ -79,14 +105,14 @@ public final class PortalServerWarp {
 			LAST_SEEN.remove(level);
 			return;
 		}
-		Map<UUID, Vec3> seen = new HashMap<>();
-		Map<UUID, Vec3> before = LAST_SEEN.put(level, seen);
+		Map<UUID, Seen> seen = new HashMap<>();
+		Map<UUID, Seen> before = LAST_SEEN.put(level, seen);
 		List<Entity> moving = new ArrayList<>();
 		for (Entity entity : level.getAllEntities()) {
 			if (entity.isPassenger() || entity.isRemoved() || entity.isSpectator() || isClientDriven(entity)) {
 				continue;
 			}
-			seen.put(entity.getUUID(), entity.position());
+			seen.put(entity.getUUID(), Seen.of(entity));
 			if (entity.getX() != entity.xo || entity.getY() != entity.yo || entity.getZ() != entity.zo) {
 				moving.add(entity);
 			}
@@ -95,25 +121,33 @@ public final class PortalServerWarp {
 			if (entity.isRemoved() || entity.level() != level) {
 				continue;
 			}
-			Vec3 start = PortalCrossings.stepStart(entity.position(), new Vec3(entity.xo, entity.yo, entity.zo),
-					before == null ? null : before.get(entity.getUUID()));
+			Seen last = before == null ? null : before.get(entity.getUUID());
+			Vec3 start = PortalCrossings.stepStart(entity.position(), new Vec3(entity.xo, entity.yo, entity.zo), last == null ? null : last.position());
 			Vec3 delta = entity.position().subtract(start);
 			Vec3 to = entity.getBoundingBox().getCenter();
-			tryCrossServerDriven(level, entity, to.subtract(delta), to);
+			tryCrossServerDriven(level, entity, to.subtract(delta), to, last == null ? entity.getDeltaMovement() : last.velocity());
 		}
 	}
 
 	static boolean tryCrossServerDriven(ServerLevel level, Entity root, Vec3 from, Vec3 to) {
+		return tryCrossServerDriven(level, root, from, to, root.getDeltaMovement());
+	}
+
+	/** @param velocityBefore the speed before this movement (a wall right behind the plate stops what it touches) */
+	private static boolean tryCrossServerDriven(ServerLevel level, Entity root, Vec3 from, Vec3 to, Vec3 velocityBefore) {
 		if (from.distanceTo(to) > PortalWarp.MAX_SEGMENT) {
 			return false;
 		}
 		long now = level.getGameTime();
-		Optional<PortalCrossing> crossing = PortalCrossings.find(level, from, to, false,
-				portal -> PortalWarp.isCoolingDown(root, portal.id(), now));
-		if (crossing.isEmpty()) {
+		PortalCrossings.Step step = PortalCrossings.step(level, root, from, to, portal -> PortalWarp.isCoolingDown(root, portal.id(), now)).orElse(null);
+		if (step == null) {
 			return false;
 		}
-		return execute(level, root, crossing.get(), to, root.getDeltaMovement(), null);
+		Vec3 velocity = root.getDeltaMovement();
+		if (step.touched()) {
+			velocity = PortalTouch.velocity(step.crossing().portal(), velocity, velocityBefore);
+		}
+		return execute(level, root, step.crossing(), step.to(), velocity, step.touched(), null);
 	}
 
 	private static void handleRequest(ServerPlayer player, WarpRequestPayload payload) {
@@ -148,7 +182,7 @@ public final class PortalServerWarp {
 		PortalCrossing crossing = new PortalCrossing(data.toInfo(), Double.isNaN(t) ? 0.0 : Math.max(0.0, Math.min(1.0, t)),
 				payload.from().lerp(payload.to(), Math.max(0.0, Math.min(1.0, t))));
 		ClientResult clientResult = payload.local() ? new ClientResult(payload.result(), payload.resultVelocity()) : null;
-		if (!execute(level, root, crossing, payload.to(), velocity, clientResult)) {
+		if (!execute(level, root, crossing, payload.to(), velocity, PortalTouch.isTouch(data, payload.from(), payload.to()), clientResult)) {
 			resync(player, root);
 		}
 	}
@@ -171,13 +205,13 @@ public final class PortalServerWarp {
 	 * @param refTo  the entity's bounding box center after the movement (before the portal)
 	 * @param report what the client did, when it moved the entity itself (compared in the log)
 	 */
-	private static boolean execute(ServerLevel level, Entity root, PortalCrossing crossing, Vec3 refTo, Vec3 velocityBefore, @Nullable ClientResult report) {
+	private static boolean execute(ServerLevel level, Entity root, PortalCrossing crossing, Vec3 refTo, Vec3 velocityBefore, boolean touched, @Nullable ClientResult report) {
 		PortalBlockEntity entrance = PortalRegistry.find(level, crossing.portal().id());
 		if (entrance != null && PortalLinks.dropIfExitGone(level, entrance)) {
 			RenderingPortalMod.LOGGER.info("[portal-warp] side=server the exit of portal {} is gone: link removed", entrance.getPortalId());
 			return false;
 		}
-		Optional<PortalWarp.Plan> planOpt = PortalWarp.plan(root, crossing, refTo, velocityBefore);
+		Optional<PortalWarp.Plan> planOpt = PortalWarp.plan(root, crossing, refTo, velocityBefore, touched);
 		if (planOpt.isEmpty()) {
 			return false;
 		}
@@ -189,7 +223,7 @@ public final class PortalServerWarp {
 		double fallen = root.fallDistance;
 		Entity moved = root;
 		if (plan.exit().dimension().equals(level.dimension())) {
-			moveSameLevel(level, root, plan);
+			moveSameLevel(level, root, plan, report != null);
 		} else {
 			moved = moveOtherLevel(level, root, plan);
 			if (moved == null) {
@@ -199,30 +233,42 @@ public final class PortalServerWarp {
 		}
 		moved.fallDistance = (float) PortalPlacement.fallDistance(fallen, plan.velocityBefore().y, plan.velocityAfter().y);
 		PortalWarp.startCooldown(moved, plan.exit().id(), level.getGameTime());
+		PortalWarp.arrived(moved, plan.exit());
 		if (moved.level() instanceof ServerLevel arrived) {
-			LAST_SEEN.computeIfAbsent(arrived, l -> new HashMap<>()).put(moved.getUUID(), moved.position());
+			LAST_SEEN.computeIfAbsent(arrived, l -> new HashMap<>()).put(moved.getUUID(), Seen.of(moved));
 		}
 		PortalTrace.begin("server", moved);
 		PortalWarp.logCrossing("server", moved, plan, oldPos, moved.position());
 		if (report != null && report.position().lengthSqr() > 0.0) {
 			double dp = report.position().distanceTo(moved.position());
-			double dv = report.velocity().distanceTo(moved.getDeltaMovement());
+			double dv = report.velocity().distanceTo(plan.velocityAfter());
 			if (dp > 0.05 || dv > 0.01) {
 				RenderingPortalMod.LOGGER.warn("[portal-warp] side=server result differs from the client: position {} blocks, velocity {}", dp, dv);
+			}
+			if (dp > 0.05 && moved.getFirstPassenger() instanceof ServerPlayer driver) {
+				resync(driver, moved);
+			} else if (dp > 0.05 && moved instanceof ServerPlayer player) {
+				resync(player, moved);
 			}
 		}
 		PortalWarp.fireAfter(moved, plan, false);
 		return true;
 	}
 
-	private static void moveSameLevel(ServerLevel level, Entity root, PortalWarp.Plan plan) {
+	/** @param clientMoved the client has moved the entity itself already: it is not told where it is, nor how fast */
+	private static void moveSameLevel(ServerLevel level, Entity root, PortalWarp.Plan plan, boolean clientMoved) {
+		Vec3 ownVelocity = root.getDeltaMovement();
 		root.teleportSetPosition(new PositionMoveRotation(plan.newPosition(), plan.velocityAfter(), plan.look().yaw(), plan.look().pitch()), Set.<Relative>of());
+		if (clientMoved && !(root instanceof ServerPlayer)) {
+			// The server's own speed of a vehicle that a player steers is zero. Any other would be sent to that player as a change, and the zero after it.
+			root.setDeltaMovement(ownVelocity);
+		}
 		for (Entity passenger : root.getPassengers()) {
 			moveRider(root, passenger, plan);
 		}
 		ServerPlayer driver = root instanceof ServerPlayer p ? p : root.getControllingPassenger() instanceof ServerPlayer p2 ? p2 : null;
 		if (root instanceof ServerPlayer player) {
-			if (ServerPlayNetworking.canSend(player, WarpRequestPayload.TYPE)) {
+			if (clientMoved) {
 				player.connection.resetPosition();
 			} else {
 				player.connection.teleport(new PositionMoveRotation(plan.newPosition(), plan.velocityAfter(), plan.look().yaw(), plan.look().pitch()), Set.<Relative>of());
@@ -239,6 +285,12 @@ public final class PortalServerWarp {
 		}
 		for (Entity e : root.getPassengersAndSelf().toList()) {
 			if (e instanceof ServerPlayer sp) {
+				if (sp != root && !(clientMoved && sp == driver) && ServerPlayNetworking.canSend(sp, com.renderingportal.remote.RemotePayloads.Carried.TYPE)) {
+					ServerPlayNetworking.send(sp, new com.renderingportal.remote.RemotePayloads.Carried(root.getId(), plan.entrance().id(), plan.newPosition(),
+							plan.look().yaw(), plan.look().pitch(), plan.velocityAfter()));
+				}
+				KEEP_VEHICLE.put(sp.getUUID(), level.getServer().getTickCount() + KEEP_VEHICLE_TICKS);
+				com.renderingportal.remote.RemoteViewServer.movedInside(sp);
 				level.getChunkSource().move(sp);
 			}
 		}

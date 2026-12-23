@@ -4,7 +4,8 @@
 	"compatibilityLevel": "${mixinJava}",
 	"mixins": [
 		"ServerChunkCacheLightMixin",
-		"LevelChunkBlockMixin"
+		"LevelChunkBlockMixin",
+		"TrackedEntityMixin"
 	],
 	"client": [
 		"ClientPacketListenerAccessor",

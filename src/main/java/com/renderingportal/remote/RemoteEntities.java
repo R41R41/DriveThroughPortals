@@ -99,7 +99,7 @@ final class RemoteEntities {
 		}
 		AABB box = new AABB(minCx * 16.0, target.getMinY(), minCz * 16.0, (maxCx + 1) * 16.0, target.getMaxY(), (maxCz + 1) * 16.0);
 		List<Entity> inside = new ArrayList<>(target.getEntities((Entity) null, box,
-				e -> !e.isRemoved() && sent.contains(RemoteRegion.pack(e.blockPosition().getX() >> 4, e.blockPosition().getZ() >> 4))));
+				e -> !e.isRemoved() && e.getRootVehicle() != player.getRootVehicle() && sent.contains(RemoteRegion.pack(e.blockPosition().getX() >> 4, e.blockPosition().getZ() >> 4))));
 		if (inside.size() > MAX_ENTITIES) {
 			// keep the ones nearest to the middle of the area (that is where the exit is)
 			double cx = (minCx + maxCx + 1) * 8.0;

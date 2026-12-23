@@ -3,6 +3,7 @@
 	"package": "com.renderingportal.mixin",
 	"compatibilityLevel": "${mixinJava}",
 	"mixins": [
+		"ProjectileMixin",
 		"ServerGamePacketListenerAccessor"
 	],
 	"client": [

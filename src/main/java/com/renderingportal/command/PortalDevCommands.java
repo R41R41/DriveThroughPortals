@@ -158,7 +158,7 @@ final class PortalDevCommands {
 
 	// ---- more development commands: road, place, linklast, boat, list ----
 
-	private static final java.util.List<BlockPos> PLACED = new java.util.ArrayList<>();
+	private static final java.util.List<net.minecraft.core.GlobalPos> PLACED = new java.util.ArrayList<>();
 
 	static void registerExtra(CommandDispatcher<CommandSourceStack> dispatcher) {
 		dispatcher.register(Commands.literal("portalmod")
@@ -179,6 +179,10 @@ final class PortalDevCommands {
 																.then(Commands.literal("sneak").executes(ctx -> place(ctx, com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "dy"), true))))))))
 						.then(Commands.literal("legacy").executes(PortalDevCommands::legacy))
 						.then(Commands.literal("linklast").executes(PortalDevCommands::linkLast))
+						.then(Commands.literal("unlink")
+								.then(Commands.argument("dx", Args.integer())
+										.then(Commands.argument("dy", Args.integer())
+												.then(Commands.argument("dz", Args.integer()).executes(PortalDevCommands::unlink)))))
 						.then(Commands.literal("boat")
 								.then(Commands.argument("dx", Args.integer())
 										.executes(ctx -> boat(ctx, com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "dx"), 0))
@@ -218,7 +222,7 @@ final class PortalDevCommands {
 		RenderingPortalMod.LOGGER.info("[portal-dev] place face={} sneak={} result={} placedAt={} describe={}", face, sneak, result, placed,
 				placed != null && level.getBlockEntity(placed) instanceof PortalBlockEntity be ? be.describe().getString() : "-");
 		if (placed != null) {
-			PLACED.add(placed);
+			PLACED.add(net.minecraft.core.GlobalPos.of(level.dimension(), placed));
 		}
 		return placed != null ? 1 : 0;
 	}
@@ -226,17 +230,32 @@ final class PortalDevCommands {
 	/** Links the last two portals placed with {@code dev place}, with the linker item code path. */
 	private static int linkLast(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
 		ServerPlayer player = ctx.getSource().getPlayerOrException();
-		ServerLevel level = player.level();
 		if (PLACED.size() < 2) {
 			return 0;
 		}
-		BlockPos a = PLACED.get(PLACED.size() - 2);
-		BlockPos b = PLACED.get(PLACED.size() - 1);
+		BlockPos a = PLACED.get(PLACED.size() - 2).pos();
+		BlockPos b = PLACED.get(PLACED.size() - 1).pos();
+		ServerLevel level = player.level().getServer().getLevel(PLACED.get(PLACED.size() - 2).dimension());
+		ServerLevel levelB = player.level().getServer().getLevel(PLACED.get(PLACED.size() - 1).dimension());
 		com.renderingportal.item.PortalLinkerItem.linkPortal(level, a, player);
-		com.renderingportal.item.PortalLinkerItem.linkPortal(level, b, player);
+		com.renderingportal.item.PortalLinkerItem.linkPortal(levelB, b, player);
 		RenderingPortalMod.LOGGER.info("[portal-dev] linklast {} <-> {}: {} / {}", a, b,
 				level.getBlockEntity(a) instanceof PortalBlockEntity pa ? pa.describe().getString() : "-",
-				level.getBlockEntity(b) instanceof PortalBlockEntity pb ? pb.describe().getString() : "-");
+				levelB.getBlockEntity(b) instanceof PortalBlockEntity pb ? pb.describe().getString() : "-");
+		return 1;
+	}
+
+	/** Uses the linker on the given block (relative to the last portal placed) while sneaking. */
+	private static int unlink(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+		ServerPlayer player = ctx.getSource().getPlayerOrException();
+		ServerLevel level = player.level();
+		BlockPos last = PLACED.get(PLACED.size() - 1).pos();
+		BlockPos at = last.offset(com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "dx"), com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "dy"), com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "dz"));
+		player.setShiftKeyDown(true);
+		com.renderingportal.item.PortalLinkerItem.linkPortal(level, at, player);
+		player.setShiftKeyDown(false);
+		RenderingPortalMod.LOGGER.info("[portal-dev] unlink at {} ({}): {}", at, level.getBlockState(at).getBlock(),
+				level.getBlockEntity(last) instanceof PortalBlockEntity be ? be.describe().getString() : "-");
 		return 1;
 	}
 

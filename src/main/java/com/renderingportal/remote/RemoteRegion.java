@@ -15,6 +15,9 @@ public final class RemoteRegion {
 	public static final double MIN_DEPTH_BLOCKS = 96.0;
 	public static final double MAX_DEPTH_BLOCKS = 160.0;
 
+	/** Blocks in front of the exit plate that have to be loaded, see {@link #nearest}. */
+	private static final double NEAREST = 48.0;
+
 	private RemoteRegion() {
 	}
 
@@ -100,6 +103,26 @@ public final class RemoteRegion {
 		hits.sort(java.util.Comparator.comparingDouble(Hit::d2));
 		for (Hit h : hits) {
 			out.add(h.pos);
+		}
+		return out;
+	}
+
+	/** A few chunks right in front of the exit plate: when they are all loaded, the view does not need a copy. */
+	public static long[] nearest(double cx, double cz, double nx, double nz) {
+		double len = Math.sqrt(nx * nx + nz * nz);
+		double[][] at;
+		if (len < 0.5) {
+			at = new double[][] {{0, 0}, {NEAREST, 0}, {-NEAREST, 0}, {0, NEAREST}, {0, -NEAREST}};
+		} else {
+			nx /= len;
+			nz /= len;
+			double side = NEAREST / 3.0;
+			at = new double[][] {{0, 0}, {nx * NEAREST * 0.5, nz * NEAREST * 0.5},
+					{nx * NEAREST - nz * side, nz * NEAREST + nx * side}, {nx * NEAREST + nz * side, nz * NEAREST - nx * side}};
+		}
+		long[] out = new long[at.length];
+		for (int i = 0; i < at.length; i++) {
+			out[i] = pack(Math.floorDiv((int) Math.floor(cx + at[i][0]), 16), Math.floorDiv((int) Math.floor(cz + at[i][1]), 16));
 		}
 		return out;
 	}

@@ -1,5 +1,6 @@
 package com.renderingportal.client.world;
 
+import com.renderingportal.api.PortalPlane;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.resources.ResourceKey;
@@ -34,13 +35,21 @@ public final class PortalWorlds {
 
     private PortalWorlds() {}
 
-    /** The level to draw behind a portal that leads into {@code dimension}; null means "not available, draw a fallback". */
-    public static ClientLevel get(ResourceKey<Level> dimension) {
+    private static volatile java.util.function.Function<PortalPlane, ClientLevel> farProvider = exit -> null;
+
+    /** The level to draw behind a portal with this exit; null means "not available, draw a fallback". */
+    public static ClientLevel get(PortalPlane exit) {
         ClientLevel current = Minecraft.getInstance().level;
-        if (current != null && current.dimension().equals(dimension)) {
-            return current;
+        if (current != null && current.dimension().equals(exit.dimension())) {
+            ClientLevel far = farProvider.apply(exit);
+            return far != null ? far : current;
         }
-        return provider.get(dimension);
+        return provider.get(exit.dimension());
+    }
+
+    /** For exits in the player's own dimension: a level that shows them when they are too far away to be loaded, else null. */
+    public static void setFarProvider(java.util.function.Function<PortalPlane, ClientLevel> p) {
+        farProvider = p == null ? exit -> null : p;
     }
 
     public static void setProvider(Provider p) {

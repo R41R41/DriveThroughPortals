@@ -1,9 +1,12 @@
 package com.renderingportal.warp;
 
 import com.renderingportal.RenderingPortalMod;
-import com.renderingportal.api.PortalCrossing;
+import com.renderingportal.api.PortalInfo;
+import com.renderingportal.api.PortalPlane;
+import com.renderingportal.api.PortalTransformation;
 import com.renderingportal.portal.PortalCrossings;
 import com.renderingportal.portal.PortalTrace;
+import com.renderingportal.portal.PortalTouch;
 import com.renderingportal.portal.PortalWarp;
 import com.renderingportal.portal.WarpRequestPayload;
 import java.util.Optional;
@@ -28,7 +31,7 @@ public final class WarpClient {
 	/** After a move to another dimension the client waits this long before it reports the same portal again. */
 	private static final int CROSS_DIMENSION_COOLDOWN = 40;
 
-	private record Last(int entityId, Level level, Vec3 center) {
+	private record Last(int entityId, Level level, Vec3 center, Vec3 velocity) {
 	}
 
 	private static Last last;
@@ -64,6 +67,12 @@ public final class WarpClient {
 
 	@Nullable
 	private static Ridden ridden;
+
+	/** A ridden vehicle that goes through a plate was this close (blocks) to it a moment ago. */
+	private static final double NEAR_PLATE = 16.0;
+	/** The linked portals near the ridden vehicle, by id. Kept: the chunk with the entrance may be gone when the server tells about the crossing. */
+	private static final java.util.Map<java.util.UUID, com.renderingportal.portal.PortalData> ENTRANCES = new java.util.HashMap<>();
+	private static Level entrancesLevel;
 	private static final boolean RACELINE = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("raceline");
 	/** When the player last rode a vehicle into a portal to another dimension. */
 	private static long rodeAt = Long.MIN_VALUE;
@@ -91,6 +100,7 @@ public final class WarpClient {
 			last = null;
 			Vec3 at = root.getBoundingBox().getCenter();
 			Ridden r = ridden;
+			noteEntrances(level, at);
 			ridden = new Ridden(root, level, at, r != null && r.vehicle() == root ? at.subtract(r.center()) : Vec3.ZERO, System.nanoTime());
 			return;
 		}
@@ -112,11 +122,59 @@ public final class WarpClient {
 			glidingId = -1;
 		}
 		if (l != null && l.entityId() == root.getId() && l.level() == level) {
-			if (cross(root, l.center(), center)) {
+			if (cross(root, l.center(), center, l.velocity())) {
 				center = root.getBoundingBox().getCenter();
 			}
 		}
-		last = new Last(root.getId(), level, center);
+		last = new Last(root.getId(), level, center, root.getDeltaMovement());
+	}
+
+	private static void noteEntrances(ClientLevel level, Vec3 at) {
+		if (entrancesLevel != level) {
+			entrancesLevel = level;
+			ENTRANCES.clear();
+		}
+		ENTRANCES.values().removeIf(data -> data.center().distanceTo(at) > 2.0 * NEAR_PLATE);
+		for (com.renderingportal.block.PortalBlockEntity portal : com.renderingportal.portal.PortalRegistry.all(level)) {
+			if (Vec3.atCenterOf(portal.getBlockPos()).distanceTo(at) > 2.0 * NEAR_PLATE) {
+				continue;
+			}
+			com.renderingportal.portal.PortalData data = portal.toPortalData();
+			if (data.link().isPresent() && data.center().distanceTo(at) <= NEAR_PLATE) {
+				ENTRANCES.put(data.id(), data);
+			}
+		}
+	}
+
+	/**
+	 * The server has taken the vehicle the player rides, but does not steer, through a portal of this dimension. Without this the client
+	 * would let it glide from the entrance to the exit, and behind a far exit there would be nothing to see until its chunks have come.
+	 */
+	public static void onCarried(com.renderingportal.remote.RemotePayloads.Carried move) {
+		LocalPlayer player = Minecraft.getInstance().player;
+		Entity root = player == null ? null : player.getRootVehicle();
+		if (root == null || root == player || root.getId() != move.vehicle() || isDriving(player, root) || root.level() != entrancesLevel) {
+			return;
+		}
+		com.renderingportal.portal.PortalData entrance = ENTRANCES.get(move.entrance());
+		if (entrance == null || entrance.link().isEmpty() || !entrance.link().get().dimension().equals(root.level().dimension())) {
+			return;
+		}
+		PortalPlane exit = entrance.link().get();
+		PortalTransformation transformation = PortalTransformation.between(entrance, entrance.link().get());
+		Vec3 to = root.getBoundingBox().getCenter();
+		Vec3 from = to.subtract(transformation.inverse().vector(move.velocity()));
+		if (com.renderingportal.client.world.RemoteWorlds.arriveFar(exit)) {
+			leaveFor(entrance.toInfo(), exit, transformation, from, to);
+			com.renderingportal.client.view.PortalViewContext.rememberPendingData(entrance);
+			com.renderingportal.client.view.PortalViewContext.markFarArrival();
+		} else {
+			com.renderingportal.client.view.PortalViewContext.wentOnTo(exit);
+			com.renderingportal.client.view.PortalViewContext.markArrival(exit.id(), exit, move.velocity());
+		}
+		place(root, move.position(), move.yaw(), move.pitch(), move.velocity(), transformation);
+		ridden = null;
+		PortalTrace.begin("client", root);
 	}
 
 	/**
@@ -131,7 +189,7 @@ public final class WarpClient {
 		if (entity.isInterpolating()) {
 			glidingId = entity.getId();
 		}
-		last = new Last(l.entityId(), l.level(), entity.getBoundingBox().getCenter());
+		last = new Last(l.entityId(), l.level(), entity.getBoundingBox().getCenter(), entity.getDeltaMovement());
 	}
 
 	private static Entity motionOf;
@@ -172,8 +230,8 @@ public final class WarpClient {
 		}
 		Vec3 to = r.center().add(r.step().scale(RIDDEN_AHEAD));
 		Vec3 from = r.center().subtract(r.step().scale(2.0));
-		PortalCrossings.find(r.level(), from, to, false, portal -> portal.link().map(l -> !l.dimension().equals(dimension)).orElse(true))
-				.flatMap(crossing -> PortalWarp.plan(r.vehicle(), crossing, r.center(), r.step()))
+		PortalCrossings.step(r.level(), r.vehicle(), from, to, portal -> portal.link().map(l -> !l.dimension().equals(dimension)).orElse(true))
+				.flatMap(step -> PortalWarp.plan(r.vehicle(), step.crossing(), step.touched() ? step.to() : r.center(), r.step(), step.touched()))
 				.ifPresent(plan -> {
 					leaveFor(plan, from, to);
 					rodeAt = System.nanoTime();
@@ -195,12 +253,17 @@ public final class WarpClient {
 
 	/** Tells the view that the player goes to another dimension: it bridges the time until the new world is there. */
 	private static void leaveFor(PortalWarp.Plan plan, Vec3 from, Vec3 to) {
-		com.renderingportal.client.view.PortalViewContext.markArrival(plan.exit().id(), plan.exit(), plan.transformation().vector(to.subtract(from)));
-		double approach = from.subtract(plan.entrance().center()).dot(plan.entrance().normal());
-		com.renderingportal.client.view.PortalViewContext.markPendingCrossing(plan.entrance(), plan.exit(), approach >= 0.0 ? 1 : -1, plan.exit().dimension(), plan.transformation());
+		leaveFor(plan.entrance(), plan.exit(), plan.transformation(), from, to);
+	}
+
+	private static void leaveFor(PortalInfo entrance, PortalPlane exit, PortalTransformation transformation, Vec3 from, Vec3 to) {
+		com.renderingportal.client.view.PortalViewContext.markArrival(exit.id(), exit, transformation.vector(to.subtract(from)));
+		double approach = from.subtract(entrance.center()).dot(entrance.normal());
+		com.renderingportal.client.view.PortalViewContext.markPendingCrossing(entrance, exit, approach >= 0.0 ? 1 : -1, exit.dimension(), transformation,
+				PortalTouch.isTouch(entrance, from, to));
 		// the bridge needs the entrance also when the new world comes before the next frame
 		for (com.renderingportal.portal.PortalData portal : com.renderingportal.client.PortalClientManager.getLoadedPortals()) {
-			if (portal.id().equals(plan.entrance().id()) && portal.dimension().equals(plan.entrance().dimension())) {
+			if (portal.id().equals(entrance.id()) && portal.dimension().equals(entrance.dimension())) {
 				com.renderingportal.client.view.PortalViewContext.rememberPendingData(portal);
 			}
 		}
@@ -248,26 +311,31 @@ public final class WarpClient {
 		if (player == null || entity != player.getRootVehicle() || !isDriving(player, entity)) {
 			return false;
 		}
-		boolean crossed = cross(entity, from, to);
+		boolean crossed = cross(entity, from, to, entity.getDeltaMovement());
 		if (crossed) {
-			last = new Last(entity.getId(), entity.level(), entity.getBoundingBox().getCenter());
+			last = new Last(entity.getId(), entity.level(), entity.getBoundingBox().getCenter(), entity.getDeltaMovement());
 		}
 		return crossed;
 	}
 
-	private static boolean cross(Entity root, Vec3 from, Vec3 to) {
-		if (from.distanceTo(to) > PortalWarp.MAX_SEGMENT) {
+	/** @param velocityBefore the speed before this movement (a wall right behind the plate stops what it touches) */
+	private static boolean cross(Entity root, Vec3 start, Vec3 end, Vec3 velocityBefore) {
+		if (start.distanceTo(end) > PortalWarp.MAX_SEGMENT) {
 			return false;
 		}
 		Level level = root.level();
 		long now = level.getGameTime();
-		Optional<PortalCrossing> crossing = PortalCrossings.find(level, from, to, false,
-				portal -> PortalWarp.isCoolingDown(root, portal.id(), now));
-		if (crossing.isEmpty()) {
+		PortalCrossings.Step step = PortalCrossings.step(level, root, start, end, portal -> PortalWarp.isCoolingDown(root, portal.id(), now)).orElse(null);
+		if (step == null) {
 			return false;
 		}
+		Vec3 from = step.from();
+		Vec3 to = step.to();
 		Vec3 velocity = root.getDeltaMovement();
-		Optional<PortalWarp.Plan> planOpt = PortalWarp.plan(root, crossing.get(), to, velocity);
+		if (step.touched()) {
+			velocity = PortalTouch.velocity(step.crossing().portal(), velocity, velocityBefore);
+		}
+		Optional<PortalWarp.Plan> planOpt = PortalWarp.plan(root, step.crossing(), to, velocity, step.touched());
 		if (planOpt.isEmpty()) {
 			return false;
 		}
@@ -285,14 +353,22 @@ public final class WarpClient {
 			// The other dimension is not loaded here: the server moves the entity and sends us the new world.
 			carry = root instanceof LocalPlayer ? null : new Carry(plan.exit().dimension(), null, plan.newPosition(), plan.velocityAfter(), System.nanoTime());
 			PortalWarp.startCooldown(root, plan.exit().id(), now + CROSS_DIMENSION_COOLDOWN - PortalWarp.COOLDOWN_TICKS);
+			PortalWarp.arrived(root, plan.exit());
 			PortalWarp.logCrossing("client", root, plan, oldPos, plan.newPosition());
 			send(new WarpRequestPayload(plan.entrance().id(), from, to, velocity, Vec3.ZERO, Vec3.ZERO, false));
 			return true;
 		}
 
-		com.renderingportal.client.view.PortalViewContext.markArrival(plan.exit().id(), plan.exit(), plan.transformation().vector(to.subtract(from)));
+		if (com.renderingportal.client.world.RemoteWorlds.arriveFar(plan.exit())) {
+			leaveFor(plan, from, to);
+			com.renderingportal.client.view.PortalViewContext.markFarArrival();
+		} else {
+			com.renderingportal.client.view.PortalViewContext.wentOnTo(plan.exit());
+			com.renderingportal.client.view.PortalViewContext.markArrival(plan.exit().id(), plan.exit(), plan.transformation().vector(to.subtract(from)));
+		}
 		applyLocal(root, plan);
 		PortalWarp.startCooldown(root, plan.exit().id(), now);
+		PortalWarp.arrived(root, plan.exit());
 		PortalTrace.begin("client", root);
 		PortalWarp.logCrossing("client", root, plan, oldPos, root.position());
 		send(new WarpRequestPayload(plan.entrance().id(), from, to, velocity, root.position(), root.getDeltaMovement(), true));
@@ -302,26 +378,29 @@ public final class WarpClient {
 
 	/** Moves the entity and its riders to the exit, without any interpolation. */
 	private static void applyLocal(Entity root, PortalWarp.Plan plan) {
-		Vec3 p = plan.newPosition();
+		place(root, plan.newPosition(), plan.look().yaw(), plan.look().pitch(), plan.velocityAfter(), plan.transformation());
+	}
+
+	private static void place(Entity root, Vec3 p, float yaw, float pitch, Vec3 velocity, PortalTransformation transformation) {
 		if (root.isInterpolating()) {
 			root.getInterpolation().cancel();
 		}
-		root.snapTo(p.x, p.y, p.z, plan.look().yaw(), plan.look().pitch());
-		root.setDeltaMovement(plan.velocityAfter());
+		root.snapTo(p.x, p.y, p.z, yaw, pitch);
+		root.setDeltaMovement(velocity);
 		for (Entity passenger : root.getPassengers()) {
-			moveRider(root, passenger, plan);
+			moveRider(root, passenger, transformation);
 		}
 	}
 
-	private static void moveRider(Entity vehicle, Entity rider, PortalWarp.Plan plan) {
-		var look = plan.transformation().look(rider.getYRot(), rider.getXRot());
+	private static void moveRider(Entity vehicle, Entity rider, PortalTransformation transformation) {
+		var look = transformation.look(rider.getYRot(), rider.getXRot());
 		rider.setYRot(look.yaw());
 		rider.setXRot(look.pitch());
 		rider.setYHeadRot(look.yaw());
 		vehicle.positionRider(rider);
 		rider.setOldPosAndRot();
 		for (Entity next : rider.getPassengers()) {
-			moveRider(rider, next, plan);
+			moveRider(rider, next, transformation);
 		}
 	}
 

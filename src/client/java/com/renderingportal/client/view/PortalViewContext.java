@@ -51,6 +51,9 @@ public final class PortalViewContext {
 	private static net.minecraft.world.phys.Vec3 pendingOldPos;
 	private static com.renderingportal.api.PortalPlane pendingEntrance;
 	private static com.renderingportal.api.PortalPlane pendingExit;
+	private static boolean pendingTouched;
+	/** To a far part of the player's own dimension: the player is there already, only the terrain is not. */
+	private static boolean pendingFar;
 
 	private static void notePlayer() {
 		if (pendingPlayer != null) {
@@ -79,10 +82,13 @@ public final class PortalViewContext {
 	 *
 	 * @param approachSide +1 or -1: the side of the entrance plane the entity came from
 	 * @param transformation from the entrance to the exit
+	 * @param touched see {@link com.renderingportal.portal.PortalTouch}
 	 */
 	public static void markPendingCrossing(com.renderingportal.api.PortalInfo entrance, com.renderingportal.api.PortalPlane exit, int approachSide,
 			net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> destination,
-			com.renderingportal.api.PortalTransformation transformation) {
+			com.renderingportal.api.PortalTransformation transformation, boolean touched) {
+		pendingTouched = touched;
+		pendingFar = false;
 		pendingPortal = entrance.id();
 		pendingEntrance = entrance;
 		pendingExit = exit;
@@ -98,9 +104,26 @@ public final class PortalViewContext {
 		pendingData = null;
 	}
 
+	/**
+	 * The player has come out in a far part of its own dimension: after {@link #markPendingCrossing} there is no answer to wait for, the
+	 * copy of that part stands in at once.
+	 */
+	public static void markFarArrival() {
+		pendingFar = true;
+		pendingLevel = null;
+		pendingPlayer = null;
+	}
+
+	/** The player has gone through another portal. If the copy that stands in does not show that place, there is nothing to stand in. */
+	public static void wentOnTo(com.renderingportal.api.PortalPlane exit) {
+		if (pendingPortal != null && pendingSwitched && !com.renderingportal.client.world.RemoteWorlds.bridgeShows(exit)) {
+			clearPending();
+		}
+	}
+
 	/** True from the moment the player went into a portal to this other dimension until the new world has taken over. */
 	public static boolean isCrossingTo(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension) {
-		return pendingPortal != null && dimension.equals(pendingDest) && System.nanoTime() - pendingSince <= PENDING_MAX_NANOS;
+		return pendingPortal != null && !pendingFar && dimension.equals(pendingDest) && System.nanoTime() - pendingSince <= PENDING_MAX_NANOS;
 	}
 
 	/**
@@ -121,7 +144,7 @@ public final class PortalViewContext {
 			var box = old.getBoundingBox();
 			net.minecraft.world.phys.Vec3 offset = box.getCenter().subtract(old.position());
 			at = com.renderingportal.portal.PortalPlacement.center(pendingEntrance, pendingExit, pendingTransformation, pendingPos.add(offset),
-					new net.minecraft.world.phys.Vec3(box.getXsize(), box.getYsize(), box.getZsize())).subtract(offset);
+					new net.minecraft.world.phys.Vec3(box.getXsize(), box.getYsize(), box.getZsize()), pendingTouched).subtract(offset);
 		}
 		player.snapTo(at, look.yaw(), look.pitch());
 		player.setYHeadRot(look.yaw());

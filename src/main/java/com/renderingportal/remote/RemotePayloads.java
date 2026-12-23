@@ -16,12 +16,14 @@ import net.minecraft.network.protocol.game.ClientboundSetPassengersPacket;
 import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundLightUpdatePacket;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Packets that keep a view-only copy of another dimension on the client. They carry the vanilla chunk, light
@@ -201,6 +203,29 @@ public final class RemotePayloads {
 		}
 	}
 
+	/**
+	 * The server has taken a vehicle through a portal inside this dimension, and the player rides it without steering it. Sent before
+	 * anything else changes: the client moves the vehicle on the spot, and it still knows the entrance.
+	 */
+	public record Carried(int vehicle, UUID entrance, Vec3 position, float yaw, float pitch, Vec3 velocity) implements CustomPacketPayload {
+		public static final Type<Carried> TYPE = new Type<>(RenderingPortalMod.id("carried"));
+		public static final StreamCodec<RegistryFriendlyByteBuf, Carried> CODEC = StreamCodec.of(
+				(buf, p) -> {
+					buf.writeVarInt(p.vehicle);
+					buf.writeUUID(p.entrance);
+					Vec3.STREAM_CODEC.encode(buf, p.position);
+					buf.writeFloat(p.yaw);
+					buf.writeFloat(p.pitch);
+					Vec3.STREAM_CODEC.encode(buf, p.velocity);
+				},
+				buf -> new Carried(buf.readVarInt(), buf.readUUID(), Vec3.STREAM_CODEC.decode(buf), buf.readFloat(), buf.readFloat(), Vec3.STREAM_CODEC.decode(buf)));
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+	}
+
 	/** Registers all payload types (both sides; call from the common initializer). */
 	static void register() {
 		//? if >=26.1 {
@@ -215,5 +240,6 @@ public final class RemotePayloads {
 		reg.register(Light.TYPE, Light.CODEC);
 		reg.register(Close.TYPE, Close.CODEC);
 		reg.register(Entities.TYPE, Entities.CODEC);
+		reg.register(Carried.TYPE, Carried.CODEC);
 	}
 }

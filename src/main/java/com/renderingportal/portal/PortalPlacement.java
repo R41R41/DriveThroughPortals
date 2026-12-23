@@ -29,6 +29,14 @@ public final class PortalPlacement {
 	 * @return the center of the box at the exit
 	 */
 	public static Vec3 center(PortalPlane entrance, PortalPlane exit, PortalTransformation t, Vec3 center, Vec3 size) {
+		return center(entrance, exit, t, center, size, false);
+	}
+
+	/**
+	 * @param touched the body only touched what is right behind the entrance ({@link PortalTouch}). There may be a wall right behind the exit
+	 *                as well: it comes out far enough not to stand in that.
+	 */
+	public static Vec3 center(PortalPlane entrance, PortalPlane exit, PortalTransformation t, Vec3 center, Vec3 size, boolean touched) {
 		Vec3 c = t.point(center);
 		Vec3 n = exit.normal();
 		Vec3 rel = c.subtract(exit.center());
@@ -39,6 +47,11 @@ public final class PortalPlacement {
 			double missing = reach(n, size) + GAP - d * side;
 			if (missing > 0.0) {
 				c = c.add(n.scale(side * missing));
+			}
+		} else if (touched) {
+			double missing = reach(n, size) - 0.5 + GAP - rel.dot(n);
+			if (missing > 0.0) {
+				c = c.add(n.scale(missing));
 			}
 		}
 		Vec3 in = center.subtract(entrance.center());

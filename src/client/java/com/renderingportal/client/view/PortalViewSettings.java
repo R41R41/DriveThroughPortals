@@ -20,7 +20,24 @@ public final class PortalViewSettings {
 	/** Render distance (chunks) that {@code Options.getEffectiveRenderDistance} reports while a view is drawn; 0 = no override. */
 	private static volatile int renderDistanceOverride;
 
+	/** The distance (chunks) at which the terrain ends in the fog that is being set up, 0 = the game's own. Used by 1.21.11 only. */
+	private static int terrainFog;
+
 	private PortalViewSettings() {
+	}
+
+	/** Where the terrain begins to fade into the fog, in blocks (the game's own formula). */
+	public static float terrainFogStart(int chunks) {
+		float end = chunks * 16.0f;
+		return end - Math.max(4.0f, Math.min(64.0f, end / 10.0f));
+	}
+
+	public static int terrainFog() {
+		return terrainFog;
+	}
+
+	public static void setTerrainFog(int chunks) {
+		terrainFog = chunks;
 	}
 
 	private static int intProp(String key, int def, int min, int max) {

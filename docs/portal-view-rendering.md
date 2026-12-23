@@ -22,7 +22,11 @@ the old OpenGL-direct renderer (`client/render/**`, kept in the tree but no long
    colour of the destination dimension's sky/fog (`DimensionFallback`), never black.
 
 Same dimension: the destination is the player's own level. Other dimension: `PortalWorlds.get(dimension)`; `null`
-gives the flat colour.
+gives the flat colour. Same dimension but too far away to be loaded: `PortalWorlds.far(exit)`, a copy of that part which the server
+sends under a name of its own (`RemoteKey`, at most 3 per player, the nearest portals first).
+
+The terrain of a view ends at `/portalview distance`, but its sky and fog colours are worked out with the real render distance. With the
+short one the sky behind the portal had another colour than the sky around it, and it jumped when the player came out.
 
 ## Entry points
 
@@ -80,6 +84,11 @@ read, the pack is assumed active) no live view is drawn; panes are flat colours.
   for 5 seconds, the normal loading screen appears after all.
 - A rider who does not steer (minecart, back seat) is moved by the server alone: `WarpClient.beforeNewLevel` finds the portal the vehicle
   was heading for when the new world arrives, so the bridge view is there from the first frame.
+- Through a portal to a far part of the same dimension the client moves at once and there is no new world to wait for. The copy stands in
+  as the view, and its chunks are put into the real level until the server's own arrive (`RemoteWorlds.arriveFar`), or the player would
+  sink into the ground. The server does not take the vehicle away meanwhile (`TrackedEntityMixin`).
+- Inside a dimension the server tells a rider who does not steer about the crossing with `RemotePayloads.Carried`, before the chunks around
+  the entrance go away. The client remembers the entrances near the vehicle for it (`WarpClient.noteEntrances`).
 - Right after the crossing the server sends speed 0 for the vehicle the player steers (it does not simulate it). `WarpClient` keeps the
   speed (`afterServerMotion`).
 - The copy of the new world stands in until the real terrain is built (`ArrivalTerrain`: 97 % of the sections the copy draws are there, or
